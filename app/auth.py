@@ -42,6 +42,15 @@ def set_password(data_dir: Path, password: str):
     save_config(data_dir, cfg)
 
 
+def clear_password(data_dir: Path):
+    """清空密码（转给别人用时抹掉自己的密码，对方自设）。"""
+    cfg = load_config(data_dir)
+    cfg.pop("password_salt", None)
+    cfg.pop("password_hash", None)
+    save_config(data_dir, cfg)
+    _sessions.clear()
+
+
 def verify_password(data_dir: Path, password: str) -> bool:
     cfg = load_config(data_dir)
     salt = cfg.get("password_salt", "")

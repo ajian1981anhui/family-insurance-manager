@@ -100,6 +100,16 @@ $('changePwBtn').onclick = () => {
     });
 };
 
+$('clearPwBtn').onclick = () => {
+  if (!state.unlocked) return needUnlock();
+  openModal('清空密码',
+    '<p class="warn">清空后本系统的密码保护会移除（比如转给别人用时）。下次修改数据时会引导设置新密码。确定清空？</p>',
+    async () => {
+      try { await api('/api/password/clear', { method: 'POST', body: '{}' }); alert('已清空密码'); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
+};
+
 $('exportBtn').onclick = () => { window.location.href = '/api/export'; };
 
 $('addMemberBtn').onclick = () => {

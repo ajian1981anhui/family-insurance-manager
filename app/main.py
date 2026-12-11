@@ -204,6 +204,12 @@ class Handler(BaseHTTPRequestHandler):
             auth.set_password(DATA_DIR, new)
             return self._json({"ok": True})
 
+        if path == "/api/password/clear":  # 清空密码（转给别人时用）
+            if not self._require_unlock():
+                return
+            auth.clear_password(DATA_DIR)
+            return self._json({"ok": True})
+
         if path == "/api/members":
             if not self._require_unlock():
                 return
