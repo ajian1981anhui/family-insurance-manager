@@ -7,10 +7,12 @@ import hmac
 import json
 import os
 import secrets
+import time
 from pathlib import Path
 
 _ITERATIONS = 100_000
-_sessions = {}  # token -> True（内存态，服务重启即清）
+SESSION_TTL = 12 * 3600  # 会话 12 小时过期
+_sessions = {}  # token -> 创建时间戳
 
 
 def _config_path(data_dir: Path) -> Path:
@@ -33,13 +35,17 @@ def has_password(data_dir: Path) -> bool:
     return bool(load_config(data_dir).get("password_hash"))
 
 
-def set_password(data_dir: Path, password: str):
+def set_password(data_dir: Path, password: str, keep_token: str = None):
+    """设置/修改密码。改密会吊销其他全部会话（keep_token 除外）。"""
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), _ITERATIONS).hex()
     cfg = load_config(data_dir)
     cfg["password_salt"] = salt
     cfg["password_hash"] = digest
     save_config(data_dir, cfg)
+    for t in list(_sessions):
+        if t != keep_token:
+            _sessions.pop(t, None)
 
 
 def clear_password(data_dir: Path):
@@ -63,12 +69,17 @@ def verify_password(data_dir: Path, password: str) -> bool:
 
 def create_session() -> str:
     token = secrets.token_hex(24)
-    _sessions[token] = True
+    _sessions[token] = time.time()
     return token
 
 
 def is_unlocked(token: str) -> bool:
-    return bool(token) and token in _sessions
+    if not token or token not in _sessions:
+        return False
+    if time.time() - _sessions[token] > SESSION_TTL:
+        _sessions.pop(token, None)
+        return False
+    return True
 
 
 def drop_session(token: str):

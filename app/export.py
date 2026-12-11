@@ -5,14 +5,16 @@ import csv
 import io
 import sqlite3
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
-from util import today
+from util import TZ_BEIJING
 
 
 def export_zip(data_dir: Path) -> Path:
     data_dir = Path(data_dir)
-    out = data_dir / "backups" / f"保单备份_{today().replace('-', '')}.zip"
+    stamp = datetime.now(TZ_BEIJING).strftime("%Y%m%d_%H%M%S")  # 加时间戳，同日多次导出不互相覆盖
+    out = data_dir / "backups" / f"保单备份_{stamp}.zip"
     conn = sqlite3.connect(str(data_dir / "baoxian.db"))
     conn.row_factory = sqlite3.Row
 

@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let state = {};
+let policyItems = [];
+let memberItems = [];
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
@@ -50,32 +52,81 @@ async function refresh() {
   $('lockBtn').classList.toggle('hidden', !state.unlocked);
 
   const policies = await api('/api/policies');
-  $('policyList').innerHTML = policies.items.length
-    ? policies.items.map(p => `<div class="item">
+  policyItems = policies.items;
+  $('policyList').innerHTML = policyItems.length
+    ? policyItems.map(p => `<div class="item">
         <div><div class="title">${p.product_name || '(未命名保单)'} · ${p.insurance_type || ''}</div>
         <div class="dim">${p.insurer || ''} ${p.policy_no || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
         <div><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span>
-        ${state.unlocked ? `<button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : ''}</div>
+        ${state.unlocked ? `<button class="btn ghost" onclick="editPolicy(${p.id})">改</button>
+        <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : ''}</div>
       </div>`).join('')
-    : '<p class="dim">暂无保单。电脑端「整理区」可手动录入（02 模块加入 PDF 识别）。</p>';
+    : '<p class="dim">暂无保单。点上面「手动录入保单」添加（02 模块加入 PDF 识别）。</p>';
 
   const members = await api('/api/members');
-  $('memberList').innerHTML = members.items.length
-    ? members.items.map(m => `<div class="item"><div class="title">${m.name}</div>
+  memberItems = members.items;
+  $('memberList').innerHTML = memberItems.length
+    ? memberItems.map(m => `<div class="item"><div class="title">${m.name}</div>
         <div class="dim">${m.role || ''} ${m.note || ''}</div>
-        ${state.unlocked ? `<button class="btn ghost" onclick="delMember(${m.id})">删</button>` : ''}</div>`).join('')
-    : '<p class="dim">暂无成员。电脑端「整理区」可添加。</p>';
+        ${state.unlocked ? `<button class="btn ghost" onclick="editMember(${m.id})">改</button>
+        <button class="btn ghost" onclick="delMember(${m.id})">删</button>` : ''}</div>`).join('')
+    : '<p class="dim">暂无成员。点上面「添加成员」录入。</p>';
+}
+
+function policyFormHtml(p) {
+  return `
+    <div class="field"><label>成员编号（02 模块改为下拉选择）</label><input id="pPerson" type="number" value="${p.person_id ?? ''}"></div>
+    <div class="field"><label>产品名</label><input id="pName" value="${p.product_name || ''}"></div>
+    <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${p.insurance_type || ''}"></div>
+    <div class="field"><label>保险公司</label><input id="pInsurer" value="${p.insurer || ''}"></div>
+    <div class="field"><label>生效日</label><input id="pStart" type="date" value="${p.start_date || ''}"></div>
+    <div class="field"><label>到期日</label><input id="pEnd" type="date" value="${p.end_date || ''}"></div>
+    <div class="field"><label>保额</label><input id="pSum" type="number" value="${p.sum_insured ?? ''}"></div>
+    <div class="field"><label>保费</label><input id="pPrem" type="number" value="${p.premium ?? ''}"></div>`;
+}
+
+function collectPolicyForm() {
+  return {
+    person_id: $('pPerson').value || null, product_name: $('pName').value,
+    insurance_type: $('pType').value, insurer: $('pInsurer').value,
+    start_date: $('pStart').value, end_date: $('pEnd').value,
+    sum_insured: $('pSum').value, premium: $('pPrem').value
+  };
 }
 
 window.delPolicy = async (id) => {
   if (!state.unlocked) return needUnlock();
-  if (!confirm('确定删除这条保单？')) return;
+  if (!confirm('确定删除这条保单？它的凭证 PDF 也会一起删除。')) return;
   await api('/api/policies/' + id, { method: 'DELETE' }); refresh();
 };
 window.delMember = async (id) => {
   if (!state.unlocked) return needUnlock();
   if (!confirm('确定删除该成员？')) return;
-  await api('/api/members/' + id, { method: 'DELETE' }); refresh();
+  try { await api('/api/members/' + id, { method: 'DELETE' }); refresh(); }
+  catch (e) { alert(e.message); }
+};
+
+window.editMember = (id) => {
+  if (!state.unlocked) return needUnlock();
+  const m = memberItems.find(x => x.id === id) || {};
+  openModal('修改成员（改错字）',
+    `<div class="field"><label>姓名</label><input id="mName" value="${m.name || ''}"></div>
+     <div class="field"><label>角色（大人/小孩/老人）</label><input id="mRole" value="${m.role || ''}"></div>
+     <div class="field"><label>备注</label><input id="mNote" value="${m.note || ''}"></div>`,
+    async () => {
+      try { await api('/api/members/' + id, { method: 'POST', body: JSON.stringify({ name: $('mName').value, role: $('mRole').value, note: $('mNote').value }) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
+};
+
+window.editPolicy = (id) => {
+  if (!state.unlocked) return needUnlock();
+  const p = policyItems.find(x => x.id === id) || {};
+  openModal('修改保单（改错字）', policyFormHtml(p),
+    async () => {
+      try { await api('/api/policies/' + id, { method: 'POST', body: JSON.stringify(collectPolicyForm()) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
 };
 
 $('unlockBtn').onclick = () => {
@@ -95,7 +146,7 @@ $('changePwBtn').onclick = () => {
     '<div class="field"><label>原密码</label><input type="password" id="oldPw"></div>' +
     '<div class="field"><label>新密码</label><input type="password" id="newPw"></div>',
     async () => {
-      try { await api('/api/password', { method: 'POST', body: JSON.stringify({ old: $('oldPw').value, new: $('newPw').value }) }); alert('已修改'); }
+      try { await api('/api/password', { method: 'POST', body: JSON.stringify({ old: $('oldPw').value, new: $('newPw').value }) }); alert('已修改（其他设备上的解锁已失效）'); }
       catch (e) { alert(e.message); return false; }
     });
 };
@@ -116,33 +167,20 @@ $('addMemberBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();
   openModal('添加成员',
     '<div class="field"><label>姓名</label><input id="mName"></div>' +
-    '<div class="field"><label>角色（大人/小孩/老人）</label><input id="mRole"></div>',
+    '<div class="field"><label>角色（大人/小孩/老人）</label><input id="mRole"></div>' +
+    '<div class="field"><label>备注</label><input id="mNote"></div>',
     async () => {
-      try { await api('/api/members', { method: 'POST', body: JSON.stringify({ name: $('mName').value, role: $('mRole').value }) }); refresh(); }
+      try { await api('/api/members', { method: 'POST', body: JSON.stringify({ name: $('mName').value, role: $('mRole').value, note: $('mNote').value }) }); refresh(); }
       catch (e) { alert(e.message); return false; }
     });
 };
 
 $('addPolicyBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();
-  openModal('手动录入保单',
-    '<div class="field"><label>被保人 ID（成员编号）</label><input id="pPerson" type="number"></div>' +
-    '<div class="field"><label>产品名</label><input id="pName"></div>' +
-    '<div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType"></div>' +
-    '<div class="field"><label>保险公司</label><input id="pInsurer"></div>' +
-    '<div class="field"><label>生效日</label><input id="pStart" type="date"></div>' +
-    '<div class="field"><label>到期日</label><input id="pEnd" type="date"></div>' +
-    '<div class="field"><label>保额</label><input id="pSum" type="number"></div>' +
-    '<div class="field"><label>保费</label><input id="pPrem" type="number"></div>',
+  openModal('手动录入保单', policyFormHtml({}),
     async () => {
-      try {
-        await api('/api/policies', { method: 'POST', body: JSON.stringify({
-          person_id: $('pPerson').value || null, product_name: $('pName').value,
-          insurance_type: $('pType').value, insurer: $('pInsurer').value,
-          start_date: $('pStart').value, end_date: $('pEnd').value,
-          sum_insured: $('pSum').value, premium: $('pPrem').value }) });
-        refresh();
-      } catch (e) { alert(e.message); return false; }
+      try { await api('/api/policies', { method: 'POST', body: JSON.stringify(collectPolicyForm()) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
     });
 };
 
@@ -152,8 +190,11 @@ $('pdfInput').onchange = async (e) => {
   if (!f) return;
   const buf = await f.arrayBuffer();
   const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
-  try { await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: f.name, data_base64: b64 }) }); alert('已存档'); refresh(); }
-  catch (err) { alert(err.message); }
+  try {
+    const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
+    alert(r.warning || '已存档');
+    refresh();
+  } catch (err) { alert(err.message); }
   e.target.value = '';
 };
 
