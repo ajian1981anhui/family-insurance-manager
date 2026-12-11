@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家庭保单管理系统</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>家庭保单管理系统</h1>
+  <div class="bar">
+    <span id="today"></span>
+    <span id="lockBadge" class="badge">浏览模式</span>
+    <button id="lockBtn" class="btn ghost hidden">锁定</button>
+    <button id="unlockBtn" class="btn">解锁编辑</button>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>手机访问</h2>
+    <p>手机连家里同一 WiFi，浏览器打开：</p>
+    <p class="mono big" id="lanUrl">…</p>
+    <p class="dim">数据目录：<span id="dataDir"></span></p>
+  </section>
+
+  <section class="card">
+    <h2>保单列表</h2>
+    <div id="policyList" class="list"><p class="dim">加载中…</p></div>
+    <div class="row">
+      <button class="btn ghost" id="reloadBtn">刷新</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>家庭成员</h2>
+    <div id="memberList" class="list"><p class="dim">加载中…</p></div>
+  </section>
+
+  <section class="card desktop-only">
+    <h2>整理区<span class="dim">（电脑端批量整理入口，02 模块启用）</span></h2>
+    <div class="row">
+      <button class="btn" id="addPolicyBtn">+ 手动录入保单</button>
+      <button class="btn" id="addMemberBtn">+ 添加成员</button>
+      <label class="btn" for="pdfInput">上传 PDF（02 模块启用识别）</label>
+      <input type="file" id="pdfInput" accept=".pdf" hidden>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>备份</h2>
+    <div class="row">
+      <button class="btn" id="exportBtn">一键导出 zip</button>
+      <button class="btn ghost" id="changePwBtn">修改密码</button>
+    </div>
+    <p class="dim">导出包含：数据库 + PDF 原件 + CSV 清单。重要备份请另拷到别的盘/网盘。</p>
+  </section>
+</main>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody"></div>
+    <div class="row right">
+      <button class="btn ghost" id="modalCancel">取消</button>
+      <button class="btn" id="modalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
