@@ -68,11 +68,11 @@ function renderHome() {
   const active = policyItems.filter(p => p.status === '生效中' && !p.expired).length;
   const soon = policyItems.filter(p => !p.expired && p.days_left !== null && p.days_left <= 30).length;
   const over = policyItems.filter(p => p.expired).length;
-  const stat = (label, n, key) =>
-    `<span class="stat ${statFilter === key && key !== '' ? 'on' : ''}" onclick="setStatFilter('${key}')"><b>${n}</b> ${label}</span>`;
+  const stat = (label, n, key, cls) =>
+    `<span class="stat ${cls} ${statFilter === key && key !== '' ? 'on' : ''}" onclick="setStatFilter('${key}')"><b>${n}</b> ${label}</span>`;
   $('statsBar').innerHTML =
-    stat('总保单', total, '') + stat('生效中', active, 'active') +
-    stat('30天内到期', soon, 'soon') + stat('已过期', over, 'expired');
+    stat('总保单', total, '', 's-blue') + stat('生效中', active, 'active', 's-green') +
+    stat('30天内到期', soon, 'soon', 's-orange') + stat('已过期', over, 'expired', 's-red');
 
   const chips = ['<span class="chip ' + (personFilter === 'all' ? 'on' : '') + '" onclick="setPersonFilter(\'all\')">全家</span>']
     .concat(memberItems.map(m =>
