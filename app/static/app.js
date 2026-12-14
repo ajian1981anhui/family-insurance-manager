@@ -65,7 +65,7 @@ async function refresh() {
       <div class="dim">${p.insured_name || ''} ${p.insurer || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
       <div>${state.unlocked ? `<button class="btn" onclick="confirmPolicy(${p.id})">确认入库</button>
       <button class="btn ghost" onclick="editPolicy(${p.id}, true)">改</button>
-      <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : '<span class="badge">待确认</span>'}</div>
+      <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : '<span class="badge">先点右上角「解锁编辑」</span>'}</div>
     </div>`).join('');
 
   $('policyList').innerHTML = policyItems.length
