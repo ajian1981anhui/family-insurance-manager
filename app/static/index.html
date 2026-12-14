@@ -25,6 +25,11 @@
     <p class="dim">数据目录：<span id="dataDir"></span></p>
   </section>
 
+  <section class="card" id="pendingCard">
+    <h2>待确认队列<span class="dim">（AI/通道①填好的，核对后确认入库）</span></h2>
+    <div id="pendingList" class="list"><p class="dim">暂无待确认记录。</p></div>
+  </section>
+
   <section class="card">
     <h2>保单列表</h2>
     <div id="policyList" class="list"><p class="dim">加载中…</p></div>
@@ -60,6 +65,7 @@
       <button class="btn" id="exportBtn">一键导出 zip</button>
       <button class="btn ghost" id="changePwBtn">修改密码</button>
       <button class="btn ghost" id="clearPwBtn">清空密码</button>
+      <button class="btn ghost" id="aiCfgBtn">AI 识别配置</button>
     </div>
     <p class="dim">导出包含：数据库 + PDF 原件 + CSV 清单。重要备份请另拷到别的盘/网盘。</p>
   </section>

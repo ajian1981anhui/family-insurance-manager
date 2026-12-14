@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 let state = {};
 let policyItems = [];
 let memberItems = [];
+let pendingItems = [];
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
@@ -51,20 +52,33 @@ async function refresh() {
   $('unlockBtn').classList.toggle('hidden', !state.has_password || state.unlocked);
   $('lockBtn').classList.toggle('hidden', !state.unlocked);
 
+  const members = await api('/api/members');
+  memberItems = members.items;
   const policies = await api('/api/policies');
   policyItems = policies.items;
+  const pend = await api('/api/pending');
+  pendingItems = pend.items;
+
+  $('pendingCard').classList.toggle('hidden', pendingItems.length === 0);
+  $('pendingList').innerHTML = pendingItems.map(p => `<div class="item">
+      <div><div class="title">${p.product_name || '(待确认保单)'} · ${p.insurance_type || ''}</div>
+      <div class="dim">${p.insured_name || ''} ${p.insurer || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
+      <div>${state.unlocked ? `<button class="btn" onclick="confirmPolicy(${p.id})">确认入库</button>
+      <button class="btn ghost" onclick="editPolicy(${p.id}, true)">改</button>
+      <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : '<span class="badge">待确认</span>'}</div>
+    </div>`).join('');
+
   $('policyList').innerHTML = policyItems.length
     ? policyItems.map(p => `<div class="item">
         <div><div class="title">${p.product_name || '(未命名保单)'} · ${p.insurance_type || ''}</div>
-        <div class="dim">${p.insurer || ''} ${p.policy_no || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
+        <div class="dim">${p.insurer || ''} ${p.policy_no || ''} · ${p.start_date} ~ ${p.end_date || '—'}
+        ${(p.documents || []).length ? ' · 凭证' + p.documents.length + '份' : ''}</div></div>
         <div><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span>
         ${state.unlocked ? `<button class="btn ghost" onclick="editPolicy(${p.id})">改</button>
         <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : ''}</div>
       </div>`).join('')
-    : '<p class="dim">暂无保单。点上面「手动录入保单」添加（02 模块加入 PDF 识别）。</p>';
+    : '<p class="dim">暂无保单。点上面「手动录入保单」或上传 PDF 开始（AI 自动填表）。</p>';
 
-  const members = await api('/api/members');
-  memberItems = members.items;
   $('memberList').innerHTML = memberItems.length
     ? memberItems.map(m => `<div class="item"><div class="title">${m.name}</div>
         <div class="dim">${m.role || ''} ${m.note || ''}</div>
@@ -73,25 +87,57 @@ async function refresh() {
     : '<p class="dim">暂无成员。点上面「添加成员」录入。</p>';
 }
 
+function memberOptions(sel) {
+  return '<option value="">（不指定）</option>' + memberItems.map(m =>
+    `<option value="${m.id}" ${sel == m.id ? 'selected' : ''}>${m.name}</option>`).join('');
+}
+
 function policyFormHtml(p) {
+  const d = p || {};
+  const docs = d.documents || [];
+  const docsList = docs.map(x =>
+    `<div class="item"><a href="/api/documents/${x.id}" target="_blank">${x.doc_type || '凭证'} · 查看 PDF</a></div>`).join('');
   return `
-    <div class="field"><label>成员编号（02 模块改为下拉选择）</label><input id="pPerson" type="number" value="${p.person_id ?? ''}"></div>
-    <div class="field"><label>产品名</label><input id="pName" value="${p.product_name || ''}"></div>
-    <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${p.insurance_type || ''}"></div>
-    <div class="field"><label>保险公司</label><input id="pInsurer" value="${p.insurer || ''}"></div>
-    <div class="field"><label>生效日</label><input id="pStart" type="date" value="${p.start_date || ''}"></div>
-    <div class="field"><label>到期日</label><input id="pEnd" type="date" value="${p.end_date || ''}"></div>
-    <div class="field"><label>保额</label><input id="pSum" type="number" value="${p.sum_insured ?? ''}"></div>
-    <div class="field"><label>保费</label><input id="pPrem" type="number" value="${p.premium ?? ''}"></div>`;
+    <div class="field"><label>被保人（成员）</label><select id="pPerson">${memberOptions(d.person_id)}</select></div>
+    <div class="field"><label>被保人姓名（AI 识别原名）</label><input id="pInsuredName" value="${d.insured_name || ''}"></div>
+    <div class="field"><label>投保人</label><input id="pHolder" value="${d.policyholder || ''}"></div>
+    <div class="field"><label>产品名</label><input id="pName" value="${d.product_name || ''}"></div>
+    <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${d.insurance_type || ''}"></div>
+    <div class="field"><label>短险/长险</label><select id="pShort">
+      <option value="1" ${d.is_short != 0 ? 'selected' : ''}>短险</option>
+      <option value="0" ${d.is_short == 0 ? 'selected' : ''}>长险</option></select></div>
+    <div class="field"><label>保险公司</label><input id="pInsurer" value="${d.insurer || ''}"></div>
+    <div class="field"><label>保单号</label><input id="pNo" value="${d.policy_no || ''}"></div>
+    <div class="field"><label>生效日</label><input id="pStart" type="date" value="${d.start_date || ''}"></div>
+    <div class="field"><label>到期日</label><input id="pEnd" type="date" value="${d.end_date || ''}"></div>
+    <div class="field"><label>保额</label><input id="pSum" type="number" value="${d.sum_insured ?? ''}"></div>
+    <div class="field"><label>保费</label><input id="pPrem" type="number" value="${d.premium ?? ''}"></div>
+    <div class="field"><label>缴费方式</label><input id="pPay" value="${d.payment_method || ''}"></div>
+    <div class="field"><label>状态</label><select id="pStatus">
+      ${['生效中', '已满期', '已退保', '被替换'].map(s =>
+        `<option ${d.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    ${d.id ? `<div class="field"><label>凭证 PDF（${docs.length} 份，可挂多份，选中即上传）</label>${docsList || '<p class="dim">暂无凭证</p>'}
+      <input type="file" id="attachPdf" accept=".pdf" onchange="attachPdf()"></div>` : ''}`;
 }
 
 function collectPolicyForm() {
   return {
-    person_id: $('pPerson').value || null, product_name: $('pName').value,
-    insurance_type: $('pType').value, insurer: $('pInsurer').value,
+    person_id: $('pPerson').value || null,
+    insured_name: $('pInsuredName').value,
+    policyholder: $('pHolder').value, product_name: $('pName').value,
+    insurance_type: $('pType').value, is_short: $('pShort').value,
+    insurer: $('pInsurer').value, policy_no: $('pNo').value,
     start_date: $('pStart').value, end_date: $('pEnd').value,
-    sum_insured: $('pSum').value, premium: $('pPrem').value
+    sum_insured: $('pSum').value, premium: $('pPrem').value,
+    payment_method: $('pPay').value, status: $('pStatus').value
   };
+}
+
+function maybeSuggest(resp) {
+  const s = resp.suggest_replace || [];
+  if (!s.length) return null;
+  const names = s.map(x => `#${x.id} ${x.product_name}（${x.end_date || ''}）`).join('；');
+  return confirm(`疑似续保/替换：发现老单 ${names}。\n是否关联老单（新单替换老单）？`) ? s[0].id : null;
 }
 
 window.delPolicy = async (id) => {
@@ -106,10 +152,22 @@ window.delMember = async (id) => {
   catch (e) { alert(e.message); }
 };
 
+window.confirmPolicy = (id) => {
+  if (!state.unlocked) return needUnlock();
+  const p = pendingItems.find(x => x.id === id) || {};
+  openModal('核对并确认入库', policyFormHtml(p),
+    async () => {
+      try {
+        await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(collectPolicyForm()) });
+        refresh();
+      } catch (e) { alert(e.message); return false; }
+    });
+};
+
 window.editMember = (id) => {
   if (!state.unlocked) return needUnlock();
   const m = memberItems.find(x => x.id === id) || {};
-  openModal('修改成员（改错字）',
+  openModal('修改成员',
     `<div class="field"><label>姓名</label><input id="mName" value="${m.name || ''}"></div>
      <div class="field"><label>角色（大人/小孩/老人）</label><input id="mRole" value="${m.role || ''}"></div>
      <div class="field"><label>备注</label><input id="mNote" value="${m.note || ''}"></div>`,
@@ -119,14 +177,33 @@ window.editMember = (id) => {
     });
 };
 
-window.editPolicy = (id) => {
+window.editPolicy = (id, isPending) => {
   if (!state.unlocked) return needUnlock();
-  const p = policyItems.find(x => x.id === id) || {};
-  openModal('修改保单（改错字）', policyFormHtml(p),
+  window._attachTargetId = id;
+  const src = (isPending ? pendingItems : policyItems).find(x => x.id === id) || {};
+  openModal(isPending ? '核对待确认记录' : '修改保单', policyFormHtml(src),
     async () => {
-      try { await api('/api/policies/' + id, { method: 'POST', body: JSON.stringify(collectPolicyForm()) }); refresh(); }
-      catch (e) { alert(e.message); return false; }
+      try {
+        const body = collectPolicyForm();
+        if (isPending) await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) });
+        else await api('/api/policies/' + id, { method: 'POST', body: JSON.stringify(body) });
+        refresh();
+      } catch (e) { alert(e.message); return false; }
     });
+};
+
+window.attachPdf = async () => {
+  const input = $('attachPdf');
+  const pid = window._attachTargetId;
+  if (!input || !input.files[0] || !pid) return alert('请先选择 PDF 文件');
+  const buf = await input.files[0].arrayBuffer();
+  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
+  try {
+    const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: input.files[0].name, data_base64: b64, policy_id: pid }) });
+    alert(r.warning || '凭证已挂上');
+    closeModal();
+    refresh();
+  } catch (e) { alert(e.message); }
 };
 
 $('unlockBtn').onclick = () => {
@@ -161,6 +238,27 @@ $('clearPwBtn').onclick = () => {
     });
 };
 
+$('aiCfgBtn').onclick = async () => {
+  if (!state.unlocked) return needUnlock();
+  const cfg = await api('/api/settings/ai');
+  openModal('AI 识别配置（通道②）',
+    `<p class="dim">通道①（丢 PDF 给 WorkBuddy 识别）和手动录入不需要配置。Key 用时才买（如 DeepSeek，几分钱一份）。</p>
+     <div class="field"><label>API 地址</label><input id="aiUrl" value="${cfg.llm_base_url || 'https://api.deepseek.com/v1'}"></div>
+     <div class="field"><label>文本模型</label><input id="aiModel" value="${cfg.llm_model || 'deepseek-chat'}"></div>
+     <div class="field"><label>视觉模型（扫描件用，可空）</label><input id="aiVision" value="${cfg.vision_model || ''}"></div>
+     <div class="field"><label>API Key ${cfg.has_key ? '（已配置，留空则清除）' : '（未配置）'}</label><input id="aiKey" type="password"></div>`,
+    async () => {
+      try {
+        const body = { llm_base_url: $('aiUrl').value, llm_model: $('aiModel').value, vision_model: $('aiVision').value };
+        if ($('aiKey').value) body.llm_key = $('aiKey').value;
+        else if (cfg.has_key && confirm('Key 留空将清除已配置的 Key，确定？')) body.llm_key = '';
+        else if (cfg.has_key) return false;
+        await api('/api/settings/ai', { method: 'POST', body: JSON.stringify(body) });
+        alert('已保存');
+      } catch (e) { alert(e.message); return false; }
+    });
+};
+
 $('exportBtn').onclick = () => { window.location.href = '/api/export'; };
 
 $('addMemberBtn').onclick = () => {
@@ -179,8 +277,14 @@ $('addPolicyBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();
   openModal('手动录入保单', policyFormHtml({}),
     async () => {
-      try { await api('/api/policies', { method: 'POST', body: JSON.stringify(collectPolicyForm()) }); refresh(); }
-      catch (e) { alert(e.message); return false; }
+      try {
+        const body = collectPolicyForm();
+        body.source = '人工';
+        const r = await api('/api/policies', { method: 'POST', body: JSON.stringify(body) });
+        const link = maybeSuggest(r);
+        if (link) await api('/api/policies/' + r.id, { method: 'POST', body: JSON.stringify({ ...body, replaces_id: link }) });
+        refresh();
+      } catch (e) { alert(e.message); return false; }
     });
 };
 
@@ -192,7 +296,11 @@ $('pdfInput').onchange = async (e) => {
   const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
   try {
     const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
-    alert(r.warning || '已存档');
+    let msg = r.warning || '';
+    const ex = r.extract || {};
+    if (ex.status === 'ok') msg += (msg ? '\n' : '') + 'AI 已填好待确认表单，请到「待确认队列」核对。';
+    else if (ex.message) msg += (msg ? '\n' : '') + ex.message;
+    if (msg) alert(msg);
     refresh();
   } catch (err) { alert(err.message); }
   e.target.value = '';

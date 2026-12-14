@@ -3,6 +3,7 @@
 浏览免密；编辑（增删改、上传、密码修改）需解锁（F4）。
 """
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -22,6 +23,8 @@ sys.path.insert(0, str(APP_DIR))
 import auth  # noqa: E402
 import db  # noqa: E402
 import export as export_mod  # noqa: E402
+import extract as extract_mod  # noqa: E402
+import validate  # noqa: E402
 from util import days_to_expiry, is_expired, now_iso, today  # noqa: E402
 
 PROJECT_DIR = APP_DIR.parent
@@ -29,8 +32,6 @@ PORT = int(os.environ.get("BXS_PORT", "8520"))
 COOKIE_NAME = "bx_sess"
 MAX_BODY = 100 * 1024 * 1024      # 请求体上限 100MB
 PDF_WARN_SIZE = 20 * 1024 * 1024  # 超 20MB 提示（云端部署需压缩）
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-STATUSES = {"生效中", "已满期", "已退保", "被替换"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 log = logging.getLogger("baoxian")
@@ -60,27 +61,6 @@ def lan_ip() -> str:
         return ip
     except OSError:
         return "127.0.0.1"
-
-
-def _num(v, field):
-    """数字校验：允许空（按 0），不接受非数字/负数。返回 (值, 错误)。"""
-    if v in (None, ""):
-        return 0.0, None
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None, f"{field}必须是数字"
-    if f < 0:
-        return None, f"{field}不能为负数"
-    return f, None
-
-
-def _date(v, field):
-    if not v:
-        return "", None
-    if not DATE_RE.match(str(v)):
-        return None, f"{field}格式应为 YYYY-MM-DD"
-    return str(v), None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -214,9 +194,28 @@ class Handler(BaseHTTPRequestHandler):
                 d = dict(r)
                 d["expired"] = is_expired(d["end_date"]) if d["end_date"] else False
                 d["days_left"] = days_to_expiry(d["end_date"]) if d["end_date"] else None
+                d["documents"] = [dict(x) for x in conn.execute(
+                    "SELECT id, file_path, doc_type FROM documents WHERE policy_id=?", (r["id"],))]
                 rows.append(d)
             conn.close()
             return self._json({"items": rows})
+        if path == "/api/pending":  # 待确认队列（F3）
+            conn = db.connect(DATA_DIR)
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM policies WHERE pending=1 ORDER BY created_at DESC")]
+            for r in rows:
+                docs = conn.execute(
+                    "SELECT id, file_path, doc_type, extract_status FROM documents WHERE policy_id=?",
+                    (r["id"],)).fetchall()
+                r["documents"] = [dict(x) for x in docs]
+            conn.close()
+            return self._json({"items": rows})
+        if path == "/api/settings/ai":
+            cfg = auth.load_config(DATA_DIR)
+            return self._json({"llm_base_url": cfg.get("llm_base_url", ""),
+                               "llm_model": cfg.get("llm_model", ""),
+                               "vision_model": cfg.get("vision_model", ""),
+                               "has_key": bool(cfg.get("llm_key"))})
         m = re.fullmatch(r"/api/documents/(\d+)", path)
         if m:
             conn = db.connect(DATA_DIR)
@@ -308,42 +307,86 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/policies":
             if not self._require_unlock():
                 return
-            fields, err = self._validate_policy(body)
+            fields, err = validate.validate_policy(body)
             if err:
                 return self._json({"error": err}, 400)
             conn = db.connect(DATA_DIR)
             cur = conn.execute(
                 """INSERT INTO policies(person_id, policyholder, insurer, product_name,
                    insurance_type, is_short, policy_no, sum_insured, premium, payment_method,
-                   start_date, end_date, status, source, pending, created_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   start_date, end_date, status, replaces_id, source, pending, field_sources,
+                   insured_name, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (fields["person_id"], fields["policyholder"], fields["insurer"],
                  fields["product_name"], fields["insurance_type"], fields["is_short"],
                  fields["policy_no"], fields["sum_insured"], fields["premium"],
                  fields["payment_method"], fields["start_date"], fields["end_date"],
-                 fields["status"], body.get("source", "人工"), 0, now_iso()))
-            conn.commit()
+                 fields["status"], fields["replaces_id"], body.get("source", "人工"), 0,
+                 json.dumps({k: "人工" for k in ("product_name", "premium", "start_date", "end_date")}),
+                 fields["insured_name"], now_iso()))
             new_id = cur.lastrowid
+            suggest = self._suggest_replace(conn, fields, exclude_id=new_id)
+            conn.commit()
             conn.close()
-            return self._json({"ok": True, "id": new_id})
+            resp = {"ok": True, "id": new_id}
+            if suggest:
+                resp["suggest_replace"] = suggest  # F11 疑似续保，人工决定是否关联
+            return self._json(resp)
+
+        m = re.fullmatch(r"/api/policies/(\d+)/confirm", path)
+        if m:
+            if not self._require_unlock():
+                return
+            pid = int(m.group(1))
+            conn = db.connect(DATA_DIR)
+            row = conn.execute("SELECT * FROM policies WHERE id=? AND pending=1", (pid,)).fetchone()
+            if not row:
+                conn.close()
+                return self._json({"error": "待确认记录不存在"}, 404)
+            merged = dict(row)
+            merged.update({k: v for k, v in body.items() if v is not None})
+            fields, err = validate.validate_policy(merged)
+            if err:
+                conn.close()
+                return self._json({"error": err}, 400)
+            sources = {k: "人工" for k in body.keys() if k in validate.FIELD_WHITELIST
+                       and body.get(k) not in (None, "") and str(body.get(k)) != str(row[k] or "")}
+            for k in validate.FIELD_WHITELIST:
+                sources.setdefault(k, "AI")
+            conn.execute(
+                """UPDATE policies SET person_id=?, policyholder=?, insurer=?, product_name=?,
+                   insurance_type=?, is_short=?, policy_no=?, sum_insured=?, premium=?,
+                   payment_method=?, start_date=?, end_date=?, status=?, replaces_id=?,
+                   insured_name=?, pending=0, field_sources=?, source=? WHERE id=?""",
+                (fields["person_id"], fields["policyholder"], fields["insurer"],
+                 fields["product_name"], fields["insurance_type"], fields["is_short"],
+                 fields["policy_no"], fields["sum_insured"], fields["premium"],
+                 fields["payment_method"], fields["start_date"], fields["end_date"],
+                 fields["status"], fields["replaces_id"], fields["insured_name"],
+                 json.dumps(sources, ensure_ascii=False),
+                 "人工" if any(v == "人工" for v in sources.values()) else "AI", pid))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
 
         m = re.fullmatch(r"/api/policies/(\d+)", path)
         if m:
             if not self._require_unlock():
                 return
-            fields, err = self._validate_policy(body)
+            fields, err = validate.validate_policy(body)
             if err:
                 return self._json({"error": err}, 400)
             conn = db.connect(DATA_DIR)
             conn.execute(
                 """UPDATE policies SET person_id=?, policyholder=?, insurer=?, product_name=?,
                    insurance_type=?, is_short=?, policy_no=?, sum_insured=?, premium=?,
-                   payment_method=?, start_date=?, end_date=?, status=? WHERE id=?""",
+                   payment_method=?, start_date=?, end_date=?, status=?, replaces_id=?,
+                   insured_name=? WHERE id=?""",
                 (fields["person_id"], fields["policyholder"], fields["insurer"],
                  fields["product_name"], fields["insurance_type"], fields["is_short"],
                  fields["policy_no"], fields["sum_insured"], fields["premium"],
                  fields["payment_method"], fields["start_date"], fields["end_date"],
-                 fields["status"], int(m.group(1))))
+                 fields["status"], fields["replaces_id"], fields["insured_name"], int(m.group(1))))
             conn.commit()
             conn.close()
             return self._json({"ok": True})
@@ -362,20 +405,48 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "文件为空"}, 400)
             if len(data) > MAX_BODY:
                 return self._json({"error": "文件超过 100MB，请压缩后再传"}, 400)
+            file_hash = hashlib.sha256(data).hexdigest()
+            conn = db.connect(DATA_DIR)
+            dup = conn.execute("SELECT id, policy_id FROM documents WHERE file_hash=?", (file_hash,)).fetchone()
+            if dup:
+                conn.close()
+                return self._json({"ok": False, "error": "该 PDF 已传过", "existing_id": dup["id"]})
             rel = Path("pdfs") / f"{today().replace('-', '')}_{filename}"
             (DATA_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
             (DATA_DIR / rel).write_bytes(data)
-            conn = db.connect(DATA_DIR)
             cur = conn.execute(
-                "INSERT INTO documents(policy_id, file_path, doc_type, uploaded_at) VALUES(?,?,?,?)",
-                (body.get("policy_id"), str(rel).replace("\\", "/"), body.get("doc_type", "正本"), now_iso()))
+                "INSERT INTO documents(policy_id, file_path, doc_type, uploaded_at, file_hash, extract_status)"
+                " VALUES(?,?,?,?,?,'未提取')",
+                (body.get("policy_id"), str(rel).replace("\\", "/"), body.get("doc_type", "正本"),
+                 now_iso(), file_hash))
+            doc_id = cur.lastrowid
             conn.commit()
-            new_id = cur.lastrowid
             conn.close()
-            resp = {"ok": True, "id": new_id}
+            resp = {"ok": True, "id": doc_id}
             if len(data) > PDF_WARN_SIZE:
                 resp["warning"] = "文件大于 20MB，本地可用；将来部署云端建议先压缩"
+            # 上传后自动提取（挂到已有记录的凭证不提取；F5 只对未提取的触发）
+            if not body.get("policy_id"):
+                resp["extract"] = self._run_extract(doc_id)
             return self._json(resp)
+
+        m = re.fullmatch(r"/api/documents/(\d+)/extract", path)
+        if m:
+            if not self._require_unlock():
+                return
+            return self._json(self._run_extract(int(m.group(1))))
+
+        if path == "/api/settings/ai":
+            if not self._require_unlock():
+                return
+            cfg = auth.load_config(DATA_DIR)
+            for k in ("llm_base_url", "llm_model", "vision_model"):
+                if k in body:
+                    cfg[k] = (body[k] or "").strip()
+            if "llm_key" in body:
+                cfg["llm_key"] = (body["llm_key"] or "").strip()
+            auth.save_config(DATA_DIR, cfg)
+            return self._json({"ok": True})
 
         self._json({"error": "未找到"}, 404)
 
@@ -414,54 +485,70 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         self._json({"error": "未找到"}, 404)
 
-    def _validate_policy(self, body):
-        """边界校验（P2）：日期格式、金额非负、状态枚举。返回 (fields, err)."""
-        start, err = _date(body.get("start_date"), "生效日")
-        if err:
-            return None, err
-        end, err = _date(body.get("end_date"), "到期日")
-        if err:
-            return None, err
-        if start and end and end < start:
-            return None, "到期日不能早于生效日"
-        sum_insured, err = _num(body.get("sum_insured"), "保额")
-        if err:
-            return None, err
-        premium, err = _num(body.get("premium"), "保费")
-        if err:
-            return None, err
-        status = body.get("status") or "生效中"
-        if status not in STATUSES:
-            return None, f"状态只能是：{'/'.join(sorted(STATUSES))}"
-        try:
-            is_short = int(body.get("is_short", 1))
-        except (TypeError, ValueError):
-            return None, "短险标志只能是 0 或 1"
-        if is_short not in (0, 1):
-            return None, "短险标志只能是 0 或 1"
-        person_id = body.get("person_id")
-        if person_id in ("", None):
+    def _run_extract(self, doc_id: int) -> dict:
+        """对凭证触发 AI 提取（F5：已提取过不重调；F3：结果进待确认）。"""
+        conn = db.connect(DATA_DIR)
+        doc = conn.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
+        if not doc:
+            conn.close()
+            return {"status": "error", "message": "凭证不存在"}
+        if doc["extract_status"] == "已提取" and doc["extract_json"]:
+            cached = json.loads(doc["extract_json"])
+            conn.close()
+            return {"status": "ok", "fields": cached, "cached": True}  # F5 缓存命中，零 AI 调用
+        conn.close()
+        cfg = auth.load_config(DATA_DIR)
+        result = extract_mod.extract(DATA_DIR / doc["file_path"], cfg)
+        conn = db.connect(DATA_DIR)
+        if result["status"] == "ok":
+            fields = result["fields"]
             person_id = None
-        else:
-            try:
-                person_id = int(person_id)
-            except (TypeError, ValueError):
-                return None, "成员编号只能是数字"
-        return {
-            "person_id": person_id,
-            "policyholder": (body.get("policyholder") or "")[:50],
-            "insurer": (body.get("insurer") or "")[:100],
-            "product_name": (body.get("product_name") or "").strip()[:100],
-            "insurance_type": (body.get("insurance_type") or "")[:20],
-            "is_short": is_short,
-            "policy_no": (body.get("policy_no") or "")[:50],
-            "sum_insured": sum_insured,
-            "premium": premium,
-            "payment_method": (body.get("payment_method") or "")[:20],
-            "start_date": start,
-            "end_date": end,
-            "status": status,
-        }, None
+            if fields.get("insured_name"):
+                row = conn.execute("SELECT id FROM persons WHERE name=?", (fields["insured_name"],)).fetchone()
+                person_id = row["id"] if row else None
+            cur = conn.execute(
+                """INSERT INTO policies(person_id, insurer, product_name, insurance_type, is_short,
+                   policy_no, sum_insured, premium, payment_method, start_date, end_date, status,
+                   source, pending, insured_name, policyholder, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'AI', 1, ?, ?, ?)""",
+                (person_id, fields.get("insurer", ""), fields.get("product_name", ""),
+                 fields.get("insurance_type", ""), int(fields.get("is_short", 1) or 1),
+                 fields.get("policy_no", ""), float(fields.get("sum_insured") or 0),
+                 float(fields.get("premium") or 0), fields.get("payment_method", ""),
+                 fields.get("start_date", ""), fields.get("end_date", ""),
+                 fields.get("status", "生效中"), fields.get("insured_name", ""),
+                 fields.get("policyholder", ""), now_iso()))
+            pending_id = cur.lastrowid
+            conn.execute("UPDATE documents SET policy_id=?, extract_json=?, extract_status='已提取' WHERE id=?",
+                         (pending_id, json.dumps(fields, ensure_ascii=False), doc_id))
+            conn.commit()
+            conn.close()
+            return {"status": "ok", "fields": fields, "pending_id": pending_id}
+        conn.execute("UPDATE documents SET extract_status=? WHERE id=?",
+                     ("失败" if result["status"] == "error" else "需视觉识别", doc_id))
+        conn.commit()
+        conn.close()
+        return result
+
+    def _suggest_replace(self, conn, fields, exclude_id=None) -> list:
+        """F11 同人同产品（包含匹配）→ 疑似续保建议，宁多勿漏；排除自己。"""
+        name = (fields.get("product_name") or "").strip()
+        if not name:
+            return []
+        core = name[:4]  # 取前 4 字做包含匹配（宁多勿漏）
+        rows = conn.execute(
+            """SELECT id, person_id, product_name, end_date, status FROM policies
+               WHERE pending=0 AND status='生效中' AND product_name LIKE ?""",
+            (f"%{core}%",)).fetchall()
+        out = []
+        for r in rows:
+            if exclude_id and r["id"] == exclude_id:
+                continue
+            same_person = (fields.get("person_id") in (None, "") or r["person_id"] == fields["person_id"])
+            if same_person:
+                out.append({"id": r["id"], "product_name": r["product_name"],
+                            "end_date": r["end_date"], "status": r["status"]})
+        return out[:3]
 
 
 def main():

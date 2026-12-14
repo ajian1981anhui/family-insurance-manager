@@ -54,5 +54,17 @@ def init(data_dir: Path):
     (data_dir / "backups").mkdir(parents=True, exist_ok=True)
     conn = connect(data_dir)
     conn.executescript(SCHEMA)
+    # 02 模块补列（容错迁移：已有列自动跳过）
+    for stmt in (
+        "ALTER TABLE documents ADD COLUMN file_hash TEXT DEFAULT ''",
+        "ALTER TABLE documents ADD COLUMN extract_json TEXT DEFAULT ''",
+        "ALTER TABLE documents ADD COLUMN extract_status TEXT DEFAULT '未提取'",
+        "ALTER TABLE policies ADD COLUMN field_sources TEXT DEFAULT ''",
+        "ALTER TABLE policies ADD COLUMN insured_name TEXT DEFAULT ''",
+    ):
+        try:
+            conn.execute(stmt)
+        except sqlite3.OperationalError:
+            pass
     conn.commit()
     conn.close()
