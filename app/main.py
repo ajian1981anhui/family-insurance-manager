@@ -354,6 +354,16 @@ class Handler(BaseHTTPRequestHandler):
                 resp["suggest_replace"] = suggest  # F11 疑似续保，人工决定是否关联
             return self._json(resp)
 
+        m = re.fullmatch(r"/api/policies/(\d+)/mark-replaced", path)  # 08 短险替换闭环：老单翻牌
+        if m:
+            if not self._require_unlock():
+                return
+            conn = db.connect(DATA_DIR)
+            conn.execute("UPDATE policies SET status='被替换' WHERE id=?", (int(m.group(1)),))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
         m = re.fullmatch(r"/api/policies/(\d+)/confirm", path)
         if m:
             if not self._require_unlock():

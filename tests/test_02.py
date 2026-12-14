@@ -306,6 +306,30 @@ try:
     s, d, _ = req(f"/api/documents/{orphan2}", "DELETE", cookie=cookie)
     check("P1 孤儿凭证可删", s == 200)
 
+    # ===== 08 短险替换小闭环 =====
+    s, d, _ = req("/api/policies", "POST", {"product_name": "测试_替换老单", "insurance_type": "意外",
+                 "is_short": 1, "start_date": "2025-01-01", "end_date": "2026-01-01"}, cookie)
+    old_r = d["id"]
+    qi_r = {"product_name": "测试_替换老单2026", "insurance_type": "意外", "is_short": 1,
+            "start_date": "2026-01-02", "end_date": "2027-01-01"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi_r).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    new_r = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    s, d, _ = req(f"/api/policies/{new_r}/confirm", "POST", {}, cookie)
+    check("08 确认给出替换建议", any(x["id"] == old_r for x in d.get("suggest_replace") or []), str(d)[:80])
+    # 关联 + 标记老单被替换
+    req(f"/api/policies/{new_r}", "POST", {"product_name": "测试_替换老单2026", "insurance_type": "意外",
+        "is_short": 1, "start_date": "2026-01-02", "end_date": "2027-01-01", "replaces_id": old_r}, cookie)
+    s, d, _ = req(f"/api/policies/{old_r}/mark-replaced", "POST", {}, cookie)
+    check("08 mark-replaced 端点", s == 200, str(d)[:60])
+    s, d, _ = req("/api/policies")
+    old_row = [x for x in d["items"] if x["id"] == old_r][0]
+    new_row = [x for x in d["items"] if x["id"] == new_r][0]
+    check("08 老单状态=被替换", old_row["status"] == "被替换", old_row["status"])
+    check("08 新单关联老单", new_row.get("replaces_id") == old_r, str(new_row.get("replaces_id")))
+    req(f"/api/policies/{new_r}", "DELETE", cookie=cookie)
+    req(f"/api/policies/{old_r}", "DELETE", cookie=cookie)
+
 finally:
     proc.terminate()
     shutil.rmtree(TMP, ignore_errors=True)

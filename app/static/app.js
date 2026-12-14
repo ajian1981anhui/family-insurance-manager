@@ -6,7 +6,7 @@ let pendingItems = [];
 let personFilter = 'all';
 let statFilter = '';
 
-const VIEW_TITLES = { home: '保单主页', pending: '待确认', members: '家庭成员',
+const VIEW_TITLES = { home: '保单主页', add: '添加保单', members: '家庭成员',
   overview: '全家总览', expiry: '到期提醒', settings: '设置' };
 
 function showView(name) {
@@ -220,7 +220,12 @@ function maybeSuggest(resp) {
   const s = resp.suggest_replace || [];
   if (!s.length) return null;
   const names = s.map(x => `#${x.id} ${x.product_name}（${x.end_date || ''}）`).join('；');
-  return confirm(`疑似续保/替换：发现老单 ${names}。\n是否关联老单（新单替换老单）？`) ? s[0].id : null;
+  return confirm(`疑似续保/替换：发现老单 ${names}。\n是否关联老单并把它标记为「被替换」？`) ? s[0].id : null;
+}
+
+async function linkReplace(newId, body, link) {
+  await api('/api/policies/' + newId, { method: 'POST', body: JSON.stringify({ ...body, replaces_id: link }) });
+  await api(`/api/policies/${link}/mark-replaced`, { method: 'POST', body: '{}' });  // 08 短险闭环：老单翻牌
 }
 
 window.delPolicy = async (id) => {
@@ -241,9 +246,10 @@ window.confirmPolicy = (id) => {
   openModal('核对并确认入库', policyFormHtml(p),
     async () => {
       try {
-        const r = await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(collectPolicyForm()) });
+        const body = collectPolicyForm();
+        const r = await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(body) });
         const link = maybeSuggest(r);  // F11 确认路径续保提示（仅短险）
-        if (link) await api('/api/policies/' + id, { method: 'POST', body: JSON.stringify({ ...collectPolicyForm(), replaces_id: link }) });
+        if (link) await linkReplace(id, body, link);
         refresh();
       } catch (e) { alert(e.message); return false; }
     });
@@ -344,6 +350,7 @@ $('unlockBtn').onclick = () => {
 };
 $('lockBtn').onclick = async () => { await api('/api/lock', { method: 'POST', body: '{}' }); refresh(); };
 $('reloadBtn').onclick = refresh;
+$('quickAddBtn').onclick = () => { location.hash = '#/add'; };
 
 $('changePwBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();
@@ -410,7 +417,7 @@ $('addPolicyBtn').onclick = () => {
         body.source = '人工';
         const r = await api('/api/policies', { method: 'POST', body: JSON.stringify(body) });
         const link = maybeSuggest(r);
-        if (link) await api('/api/policies/' + r.id, { method: 'POST', body: JSON.stringify({ ...body, replaces_id: link }) });
+        if (link) await linkReplace(r.id, body, link);
         refresh();
       } catch (e) { alert(e.message); return false; }
     });

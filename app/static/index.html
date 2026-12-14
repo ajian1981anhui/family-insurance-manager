@@ -12,7 +12,7 @@
   <div class="brand">家庭保单</div>
   <nav class="side-nav">
     <a href="#/home" data-view="home" class="nav-item active">🏠 主页</a>
-    <a href="#/pending" data-view="pending" class="nav-item">📥 待确认 <span id="pendingBadge" class="count hidden">0</span></a>
+    <a href="#/add" data-view="add" class="nav-item">➕ 添加保单 <span id="pendingBadge" class="count hidden">0</span></a>
     <a href="#/members" data-view="members" class="nav-item">👥 家庭成员</a>
     <a href="#/overview" data-view="overview" class="nav-item">📊 全家总览</a>
     <a href="#/expiry" data-view="expiry" class="nav-item">⏰ 到期提醒</a>
@@ -33,12 +33,25 @@
 
   <section id="view-home" class="view">
     <div id="statsBar" class="stats"></div>
+    <div class="row" style="margin-top:0">
+      <button class="btn" id="quickAddBtn">➕ 添加保单</button>
+    </div>
     <div id="personChips" class="chips"></div>
     <div id="policyTable" class="table-wrap"><p class="dim">加载中…</p></div>
     <div class="row"><button class="btn ghost" id="reloadBtn">刷新</button></div>
   </section>
 
-  <section id="view-pending" class="view hidden">
+  <section id="view-add" class="view hidden">
+    <h2>添加保单<span class="dim">（录入中心：加 → 核 → 确认，一条龙）</span></h2>
+    <div class="card">
+      <h3>录入方式</h3>
+      <div class="row">
+        <button class="btn" id="addPolicyBtn">✍️ 手动录入保单</button>
+        <label class="btn" for="pdfInput">📄 上传 PDF（AI 自动填表）</label>
+        <input type="file" id="pdfInput" accept=".pdf" hidden>
+      </div>
+      <p class="dim">通道①：把 PDF/邮件丢进 WorkBuddy 对话，AI 识别后自动进下面的待确认队列（免配置免费）。</p>
+    </div>
     <h2>待确认队列<span class="dim">（AI/通道①填好的，核对后确认入库）</span></h2>
     <div id="pendingList" class="list"><p class="dim">暂无待确认记录。</p></div>
     <div class="card">
@@ -66,14 +79,6 @@
   <section id="view-settings" class="view hidden">
     <h2>设置</h2>
     <div class="card">
-      <h3>录入与整理</h3>
-      <div class="row">
-        <button class="btn" id="addPolicyBtn">+ 手动录入保单</button>
-        <label class="btn" for="pdfInput">上传 PDF（AI 自动填表）</label>
-        <input type="file" id="pdfInput" accept=".pdf" hidden>
-      </div>
-    </div>
-    <div class="card">
       <h3>AI 识别配置</h3>
       <div class="row"><button class="btn ghost" id="aiCfgBtn">打开 AI 配置</button></div>
     </div>
@@ -99,7 +104,7 @@
 
 <nav id="bottomTabs">
   <a href="#/home" data-view="home" class="tab-item active">🏠<span>主页</span></a>
-  <a href="#/pending" data-view="pending" class="tab-item">📥<span>待确认</span></a>
+  <a href="#/add" data-view="add" class="tab-item">➕<span>添加</span></a>
   <a href="#/members" data-view="members" class="tab-item">👥<span>成员</span></a>
   <a href="#/settings" data-view="settings" class="tab-item">⚙<span>更多</span></a>
 </nav>
