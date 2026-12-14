@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import sys
+import tempfile
 import threading
 import traceback
 import urllib.parse
@@ -245,9 +246,17 @@ class Handler(BaseHTTPRequestHandler):
             if not row:
                 return self._json({"error": "不存在"}, 404)
             return self._serve_file(DATA_DIR / row["file_path"])
-        if path == "/api/export":
-            out = export_mod.export_zip(DATA_DIR)
-            return self._serve_file(out, "application/zip", download_name=out.name)
+        if path == "/api/export":  # 下载到电脑：只走浏览器下载，不写 backups\
+            tmp = Path(tempfile.gettempdir()) / \
+                f"保单备份_{now_iso().replace('-', '').replace(' ', '_').replace(':', '')}.zip"
+            out = export_mod.export_zip(DATA_DIR, out=tmp)
+            try:
+                return self._serve_file(out, "application/zip", download_name=out.name)
+            finally:
+                try:
+                    out.unlink()
+                except OSError:
+                    pass
         self._json({"error": "未找到"}, 404)
 
     # ---------- POST ----------
@@ -519,6 +528,12 @@ class Handler(BaseHTTPRequestHandler):
             conn.commit()
             conn.close()
             return self._json({"ok": True})
+
+        if path == "/api/export/backup":  # 备份到数据目录 backups\（2026-12-14 与下载分家）
+            if not self._require_unlock():
+                return
+            out = export_mod.export_zip(DATA_DIR)
+            return self._json({"ok": True, "path": str(out), "filename": out.name})
 
         if path == "/api/settings/ai":
             if not self._require_unlock():

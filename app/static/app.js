@@ -394,7 +394,14 @@ $('aiCfgBtn').onclick = async () => {
     });
 };
 
-$('exportBtn').onclick = () => { window.location.href = '/api/export'; };
+$('backupBtn').onclick = async () => {  // 备份到数据目录 backups\
+  if (!state.unlocked) return needUnlock();
+  try {
+    const r = await api('/api/export/backup', { method: 'POST', body: '{}' });
+    alert('✅ 已备份到数据目录：\n' + r.path);
+  } catch (e) { alert(e.message); }
+};
+$('exportBtn').onclick = () => { window.location.href = '/api/export'; };  // 下载到电脑（浏览器存）
 
 $('addMemberBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();

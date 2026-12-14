@@ -212,6 +212,18 @@ try:
     with urllib.request.urlopen(r, timeout=30) as resp:
         check("导出可用", resp.status == 200 and resp.headers.get("Content-Type") == "application/zip")
 
+    # ===== 导出拆分（2026-12-14 用户定）：备份归备份，下载归下载 =====
+    import glob as _glob
+    bcount = len(list((TMP / "backups").glob("*.zip")))
+    s, d, _ = req("/api/export/backup", "POST", {}, cookie)
+    check("备份写数据目录", s == 200 and d.get("ok") and (TMP / "backups" / d.get("filename", "-")).exists(), str(d)[:80])
+    bcount2 = len(list((TMP / "backups").glob("*.zip")))
+    check("备份仅+1份", bcount2 == bcount + 1, f"{bcount}->{bcount2}")
+    r = urllib.request.Request(BASE + "/api/export")
+    with urllib.request.urlopen(r, timeout=30) as resp:
+        resp.read()
+        check("下载不落backups", len(list((TMP / "backups").glob("*.zip"))) == bcount2, "下载后backups数量变了")
+
     # ===== 审查批次 B（2026-12-14）=====
     # F8 险种枚举
     s, d, _ = req("/api/policies", "POST", {"product_name": "x", "insurance_type": "储蓄险",

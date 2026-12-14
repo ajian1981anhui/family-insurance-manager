@@ -11,10 +11,15 @@ from pathlib import Path
 from util import TZ_BEIJING
 
 
-def export_zip(data_dir: Path) -> Path:
+def export_zip(data_dir: Path, out: Path = None) -> Path:
+    """生成导出包。out=None → 写 backups\（备份到数据目录）；给定 out → 写指定位置（下载用临时文件）。"""
     data_dir = Path(data_dir)
     stamp = datetime.now(TZ_BEIJING).strftime("%Y%m%d_%H%M%S")  # 加时间戳，同日多次导出不互相覆盖
-    out = data_dir / "backups" / f"保单备份_{stamp}.zip"
+    if out is None:
+        out = data_dir / "backups" / f"保单备份_{stamp}.zip"
+    else:
+        out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(data_dir / "baoxian.db"))
     conn.row_factory = sqlite3.Row
 

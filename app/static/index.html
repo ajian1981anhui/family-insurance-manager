@@ -84,8 +84,11 @@
     </div>
     <div class="card">
       <h3>备份</h3>
-      <div class="row"><button class="btn" id="exportBtn">一键导出 zip</button></div>
-      <p class="dim">重要备份请另拷到别的盘/网盘。数据目录：<span id="dataDir" class="mono"></span></p>
+      <div class="row">
+        <button class="btn" id="backupBtn">💾 备份到数据目录</button>
+        <button class="btn ghost" id="exportBtn">⬇️ 下载到电脑</button>
+      </div>
+      <p class="dim">「备份到数据目录」写入 backups\ 文件夹；「下载到电脑」走浏览器下载、不写 backups\。重要备份请另拷到别的盘/网盘。数据目录：<span id="dataDir" class="mono"></span></p>
     </div>
     <div class="card">
       <h3>密码</h3>

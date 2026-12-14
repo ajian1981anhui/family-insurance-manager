@@ -54,7 +54,7 @@ try:
 
     settings = html.split('id="view-settings"')[1] if 'id="view-settings"' in html else ""
     check("F5 设置无录入按钮", "addPolicyBtn" not in settings and "pdfInput" not in settings)
-    for btn in ("aiCfgBtn", "exportBtn", "changePwBtn", "clearPwBtn"):
+    for btn in ("aiCfgBtn", "backupBtn", "exportBtn", "changePwBtn", "clearPwBtn"):
         check(f"F5 设置含 {btn}", btn in settings)
 
     check("F7 03/04 占位提示", "启用中" in html)
