@@ -98,8 +98,9 @@ function policyFormHtml(p) {
   const docsList = docs.map(x =>
     `<div class="item"><a href="/api/documents/${x.id}" target="_blank">${x.doc_type || '凭证'} · 查看 PDF</a></div>`).join('');
   return `
-    <div class="field"><label>被保人（成员）</label><select id="pPerson">${memberOptions(d.person_id)}</select></div>
-    <div class="field"><label>被保人姓名（AI 识别原名）</label><input id="pInsuredName" value="${d.insured_name || ''}"></div>
+    <div class="field"><label>被保人姓名（来自原件/AI 识别）</label><input id="pInsuredName" value="${d.insured_name || ''}"></div>
+    <div class="field"><label>被保人（选成员）</label><select id="pPerson">${memberOptions(d.person_id)}</select>
+      <button type="button" class="btn ghost" onclick="addMemberFromInsured()">把上面姓名加为成员并选中</button></div>
     <div class="field"><label>投保人</label><input id="pHolder" value="${d.policyholder || ''}"></div>
     <div class="field"><label>产品名</label><input id="pName" value="${d.product_name || ''}"></div>
     <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${d.insurance_type || ''}"></div>
@@ -162,6 +163,18 @@ window.confirmPolicy = (id) => {
         refresh();
       } catch (e) { alert(e.message); return false; }
     });
+};
+
+window.addMemberFromInsured = async () => {
+  if (!state.unlocked) return needUnlock();
+  const name = ($('pInsuredName') ? $('pInsuredName').value : '').trim();
+  if (!name) return alert('请先在上方填写被保人姓名');
+  try {
+    const dup = memberItems.find(m => m.name === name);
+    const id = dup ? dup.id : (await api('/api/members', { method: 'POST', body: JSON.stringify({ name }) })).id;
+    memberItems = (await api('/api/members')).items;
+    $('pPerson').innerHTML = memberOptions(id);
+  } catch (e) { alert(e.message); }
 };
 
 window.editMember = (id) => {
