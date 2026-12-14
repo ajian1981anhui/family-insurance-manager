@@ -59,6 +59,11 @@ try:
 
     check("F7 03/04 占位提示", "启用中" in html)
 
+    # 防回归：大文件编码不得用整包展开（2026-12-14 爆栈事故）
+    js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
+    check("JS 无爆栈编码", "String.fromCharCode(..." not in js)
+    check("JS 分块编码在岗", "bufToB64" in js)
+
 finally:
     proc.terminate()
     shutil.rmtree(TMP, ignore_errors=True)

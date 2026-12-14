@@ -30,6 +30,9 @@ PROMPT = """你是保险保单录入助手。从下面的保单内容中提取�
 def read_text(pdf_path: Path) -> str:
     try:
         from pypdf import PdfReader
+    except ImportError as e:  # 缺依赖必须报真错，不许装成"扫描件"
+        raise RuntimeError(f"pypdf 未安装或环境损坏（{e}）：请执行 pip install pypdf 后重启系统") from e
+    try:
         r = PdfReader(str(pdf_path))
         return "\n".join((p.extract_text() or "") for p in r.pages)
     except Exception:
@@ -97,7 +100,10 @@ def extract(pdf_path: Path, cfg: dict) -> dict:
     """返回 {status: 'ok'|'need_vision'|'no_key'|'error', fields|message}"""
     if not cfg.get("llm_key") and os.environ.get("BXS_LLM_MOCK") != "1":
         return {"status": "no_key", "message": "未配置 AI Key：可点「AI 识别配置」配置，或用通道①/手动录入"}
-    text = read_text(pdf_path)
+    try:
+        text = read_text(pdf_path)
+    except RuntimeError as e:
+        return {"status": "error", "message": str(e)}
     if len(text.strip()) >= TEXT_MIN_CHARS:
         try:
             fields = _whitelist(_call_llm(cfg, text, vision=False))

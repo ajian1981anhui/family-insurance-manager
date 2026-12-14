@@ -29,6 +29,16 @@ async function api(path, opts = {}) {
   return data;
 }
 
+function bufToB64(buf) {  // 分块转 base64——整包展开会在多 MB PDF 上爆栈（2026-12-14 修复）
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 function openModal(title, bodyHtml, onOk) {
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
@@ -330,14 +340,14 @@ window.attachPdf = async () => {
   const input = $('attachPdf');
   const pid = window._attachTargetId;
   if (!input || !input.files[0] || !pid) return alert('请先选择 PDF 文件');
-  const buf = await input.files[0].arrayBuffer();
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
   try {
+    const buf = await input.files[0].arrayBuffer();
+    const b64 = bufToB64(buf);
     const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: input.files[0].name, data_base64: b64, policy_id: pid }) });
     alert(r.warning || '凭证已挂上');
     closeModal();
     refresh();
-  } catch (e) { alert(e.message); }
+  } catch (e) { alert('挂凭证失败：' + e.message); }
 };
 
 $('unlockBtn').onclick = () => {
@@ -434,17 +444,18 @@ $('pdfInput').onchange = async (e) => {
   if (!state.unlocked) { e.target.value = ''; return needUnlock(); }
   const f = e.target.files[0];
   if (!f) return;
-  const buf = await f.arrayBuffer();
-  const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
   try {
+    const buf = await f.arrayBuffer();
+    const b64 = bufToB64(buf);
     const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
     let msg = r.warning || '';
     const ex = r.extract || {};
-    if (ex.status === 'ok') msg += (msg ? '\n' : '') + 'AI 已填好待确认表单，请到「待确认」核对。';
+    if (ex.status === 'ok') msg += (msg ? '\n' : '') + 'AI 已填好待确认表单，请到「添加保单」页下方核对。';
     else if (ex.message) msg += (msg ? '\n' : '') + ex.message;
+    if (r.error) msg += (msg ? '\n' : '') + r.error;  // 已传过等
     if (msg) alert(msg);
     refresh();
-  } catch (err) { alert(err.message); }
+  } catch (err) { alert('上传失败：' + err.message); }
   e.target.value = '';
 };
 
