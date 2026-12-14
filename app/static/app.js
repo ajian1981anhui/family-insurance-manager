@@ -383,25 +383,81 @@ $('clearPwBtn').onclick = () => {
     });
 };
 
+function drawLlmModal() {
+  const st = window._llmState;
+  const profs = st.profs;
+  const profHtml = profs.map((p, i) => `
+    <fieldset class="fgroup"><legend>渠道 ${i + 1}</legend>
+      <div class="field"><label>名称</label><input data-k="name" data-i="${i}" value="${p.name || ''}"></div>
+      <div class="field"><label>API 地址</label><input data-k="base_url" data-i="${i}" value="${p.base_url || ''}"></div>
+      <div class="field"><label>模型名（逗号分隔）</label><input data-k="models" data-i="${i}" value="${(p.models || []).join(', ')}"></div>
+      <div class="field"><label>API Key ${p.has_key ? '（已配置，留空=保持不变）' : '（未配置）'}</label>
+        <input data-k="llm_key" data-i="${i}" type="password" value="" autocomplete="new-password"></div>
+      ${p.id ? `<button type="button" class="btn ghost mini" onclick="clearLlmKey('${p.id}')">清除 Key</button>` : ''}
+      <button type="button" class="btn ghost mini" onclick="delLlmProf(${i})">删除渠道</button>
+    </fieldset>`).join('');
+  const taskOpts = sel => profs.flatMap((p, i) => (p.models || []).map(m =>
+    `<option value="${i}|${m}" ${sel === i + '|' + m ? 'selected' : ''}>${p.name} / ${m}</option>`)).join('');
+  const t = st.tasks || {};
+  $('modalBody').innerHTML = `
+    <p class="dim">渠道 = 一家模型服务商（地址+Key+模型名）。Key 只进不出，保存后不回显。留空 Key = 保持原样。</p>
+    ${profHtml}
+    <button type="button" class="btn ghost mini" onclick="addLlmProf()">＋ 添加渠道</button>
+    <fieldset class="fgroup"><legend>任务分配（可跨服务商混搭）</legend>
+      <div class="field"><label>填表识别用</label><select id="taskText">${taskOpts(st._selText)}</select></div>
+      <div class="field"><label>看图识别用</label><select id="taskVision">${taskOpts(st._selVision)}</select></div>
+    </fieldset>`;
+}
+
+window.addLlmProf = () => { window._llmState.profs.push({ name: '', base_url: '', models: [], llm_key: '' }); drawLlmModal(); };
+window.delLlmProf = (i) => { window._llmState.profs.splice(i, 1); drawLlmModal(); };
+window.clearLlmKey = async (pid) => {
+  if (!confirm('确定清除该渠道的 API Key？')) return;
+  try { await api('/api/settings/ai/clear-key', { method: 'POST', body: JSON.stringify({ profile_id: pid }) });
+    const cfg = await api('/api/settings/ai');
+    window._llmState.profs = cfg.profiles.map(p => ({ ...p, llm_key: '' }));
+    drawLlmModal();
+  } catch (e) { alert(e.message); }
+};
+
 $('aiCfgBtn').onclick = async () => {
   if (!state.unlocked) return needUnlock();
   const cfg = await api('/api/settings/ai');
-  openModal('AI 识别配置（通道②）',
-    `<p class="dim">通道①（丢 PDF 给 WorkBuddy 识别）和手动录入不需要配置。Key 用时才买（如 DeepSeek，几分钱一份）。</p>
-     <div class="field"><label>API 地址</label><input id="aiUrl" value="${cfg.llm_base_url || 'https://api.deepseek.com/v1'}"></div>
-     <div class="field"><label>文本模型</label><input id="aiModel" value="${cfg.llm_model || 'deepseek-chat'}"></div>
-     <div class="field"><label>视觉模型（扫描件用，可空）</label><input id="aiVision" value="${cfg.vision_model || ''}"></div>
-     <div class="field"><label>API Key ${cfg.has_key ? '（已配置，留空则清除）' : '（未配置）'}</label><input id="aiKey" type="password"></div>`,
-    async () => {
-      try {
-        const body = { llm_base_url: $('aiUrl').value, llm_model: $('aiModel').value, vision_model: $('aiVision').value };
-        if ($('aiKey').value) body.llm_key = $('aiKey').value;
-        else if (cfg.has_key && confirm('Key 留空将清除已配置的 Key，确定？')) body.llm_key = '';
-        else if (cfg.has_key) return false;
-        await api('/api/settings/ai', { method: 'POST', body: JSON.stringify(body) });
-        alert('已保存');
-      } catch (e) { alert(e.message); return false; }
+  const pick = (t) => {
+    const tt = (cfg.tasks || {})[t] || {};
+    const i = cfg.profiles.findIndex(p => p.id === tt.profile_id);
+    return i >= 0 && tt.model ? i + '|' + tt.model : '';
+  };
+  window._llmState = {
+    profs: cfg.profiles.map(p => ({ ...p, llm_key: '' })),
+    tasks: cfg.tasks, _selText: pick('text'), _selVision: pick('vision'),
+  };
+  drawLlmModal();
+  openModal('AI 识别配置（多模型渠道）', '', async () => {
+    const st = window._llmState;
+    document.querySelectorAll('#modalBody input[data-k]').forEach(inp => {
+      const p = st.profs[+inp.dataset.i];
+      if (!p) return;
+      if (inp.dataset.k === 'models') p.models = inp.value.split(',').map(s => s.trim()).filter(Boolean);
+      else p[inp.dataset.k] = inp.value;
     });
+    const [ti, tm] = ($('taskText').value || '|').split('|');
+    const [vi, vm] = ($('taskVision').value || '|').split('|');
+    const body = {
+      profiles: st.profs.filter(p => p.name || p.base_url).map(p => ({
+        id: p.id || undefined, name: p.name, base_url: p.base_url, models: p.models,
+        llm_key: p.llm_key || '',  // 留空=后端保持不变
+      })),
+      tasks: {
+        text: { profile_id: (st.profs[+ti] || {}).id || null, model: tm || '' },
+        vision: { profile_id: (st.profs[+vi] || {}).id || null, model: vm || '' },
+      },
+    };
+    try {
+      await api('/api/settings/ai', { method: 'POST', body: JSON.stringify(body) });
+      alert('已保存');
+    } catch (e) { alert(e.message); return false; }
+  });
 };
 
 $('backupBtn').onclick = async () => {  // 备份到数据目录 backups\

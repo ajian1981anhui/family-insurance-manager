@@ -67,23 +67,51 @@ def _mock_llm() -> dict:
             "start_date": "2026-01-01", "end_date": "2026-12-31", "status": "生效中"}
 
 
-def _call_llm(cfg: dict, content, vision: bool) -> dict:
+def migrate_config(cfg: dict) -> dict:
+    """旧扁平配置 → 渠道+任务槽（09/F4）。就地规范化。"""
+    if not cfg.get("llm_profiles"):
+        base = (cfg.get("llm_base_url") or "").strip()
+        models = [m for m in (cfg.get("llm_model"), cfg.get("vision_model")) if m]
+        prof = {"id": "p1", "name": "DeepSeek" if "deepseek" in base else "默认渠道",
+                "base_url": base or "https://api.deepseek.com/v1",
+                "llm_key": cfg.get("llm_key") or "",
+                "models": models or ["deepseek-chat"]}
+        cfg["llm_profiles"] = [prof]
+        cfg["llm_tasks"] = {"text": {"profile_id": "p1", "model": cfg.get("llm_model") or prof["models"][0]},
+                            "vision": {"profile_id": "p1", "model": cfg.get("vision_model") or ""}}
+    return cfg
+
+
+def resolve_task(cfg: dict, task: str):
+    """任务槽 → (base_url, api_key, model)。
+    渠道解析顺序：按 id → 按模型名反查（新渠道同批保存时 id 尚未分配）→ 回退第一个。"""
+    cfg = migrate_config(cfg)
+    profs = {p.get("id"): p for p in cfg.get("llm_profiles", [])}
+    t = (cfg.get("llm_tasks") or {}).get(task) or {}
+    prof = profs.get(t.get("profile_id"))
+    if not prof and t.get("model"):
+        prof = next((p for p in profs.values() if t["model"] in (p.get("models") or [])), None)
+    prof = prof or next(iter(profs.values()), {})
+    model = t.get("model") or ((prof.get("models") or [""])[0])
+    base = (prof.get("base_url") or "https://api.deepseek.com/v1").rstrip("/")
+    return base, prof.get("llm_key") or "", model
+
+
+def _call_llm(base: str, key: str, model: str, content, vision: bool) -> dict:
     if os.environ.get("BXS_LLM_MOCK") == "1":
         return _mock_llm()
     if vision:
-        model = cfg.get("vision_model") or cfg.get("llm_model")
         parts = [{"type": "image_url",
                   "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(im).decode()}}
                  for im in content]
         user_content = [{"type": "text", "text": PROMPT}] + parts
     else:
-        model = cfg.get("llm_model")
         user_content = PROMPT + content[:12000]
     body = json.dumps({"model": model, "messages": [{"role": "user", "content": user_content}],
                        "temperature": 0}).encode("utf-8")
-    req = urllib.request.Request(cfg["llm_base_url"].rstrip("/") + "/chat/completions", data=body,
+    req = urllib.request.Request(base + "/chat/completions", data=body,
                                  headers={"Content-Type": "application/json",
-                                          "Authorization": "Bearer " + cfg["llm_key"]})
+                                          "Authorization": "Bearer " + key})
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read())
     text = data["choices"][0]["message"]["content"].strip()
@@ -98,7 +126,9 @@ def _whitelist(fields: dict) -> dict:
 
 def extract(pdf_path: Path, cfg: dict) -> dict:
     """返回 {status: 'ok'|'need_vision'|'no_key'|'error', fields|message}"""
-    if not cfg.get("llm_key") and os.environ.get("BXS_LLM_MOCK") != "1":
+    cfg = migrate_config(cfg or {})
+    t_base, t_key, t_model = resolve_task(cfg, "text")
+    if not t_key and os.environ.get("BXS_LLM_MOCK") != "1":
         return {"status": "no_key", "message": "未配置 AI Key：可点「AI 识别配置」配置，或用通道①/手动录入"}
     try:
         text = read_text(pdf_path)
@@ -106,19 +136,22 @@ def extract(pdf_path: Path, cfg: dict) -> dict:
         return {"status": "error", "message": str(e)}
     if len(text.strip()) >= TEXT_MIN_CHARS:
         try:
-            fields = _whitelist(_call_llm(cfg, text, vision=False))
+            fields = _whitelist(_call_llm(t_base, t_key, t_model, text, vision=False))
             return {"status": "ok", "fields": fields}
         except Exception as e:
             return {"status": "error", "message": f"识别失败：{e}"}
-    # F6 疑似扫描件 → 视觉通道
+    # F6 疑似扫描件 → 视觉通道（任务槽：看图识别用）
     imgs = read_images(pdf_path)
     if not imgs:
         return {"status": "need_vision", "message": "疑似扫描件且抽不出图片：请用通道①（丢给 WorkBuddy 识别）或手动录入"}
-    if not cfg.get("vision_model") and os.environ.get("BXS_LLM_MOCK") != "1":
+    v_base, v_key, v_model = resolve_task(cfg, "vision")
+    if not v_model:
         return {"status": "need_vision",
-                "message": "疑似扫描件（无文字层）：已配置文本模型但未配视觉模型。可在「AI 识别配置」填视觉模型，或用通道①/手动录入"}
+                "message": "疑似扫描件（无文字层）：看图识别未配视觉模型。可在「AI 识别配置」给看图任务选模型，或用通道①/手动录入"}
+    if not v_key and os.environ.get("BXS_LLM_MOCK") != "1":
+        return {"status": "no_key", "message": "看图任务所在渠道未配置 Key"}
     try:
-        fields = _whitelist(_call_llm(cfg, imgs, vision=True))
+        fields = _whitelist(_call_llm(v_base, v_key, v_model, imgs, vision=True))
         return {"status": "ok", "fields": fields}
     except Exception as e:
         return {"status": "error", "message": f"视觉识别失败：{e}"}

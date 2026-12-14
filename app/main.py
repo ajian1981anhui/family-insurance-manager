@@ -223,12 +223,12 @@ class Handler(BaseHTTPRequestHandler):
                 r["documents"] = [dict(x) for x in docs]
             conn.close()
             return self._json({"items": rows})
-        if path == "/api/settings/ai":
-            cfg = auth.load_config(DATA_DIR)
-            return self._json({"llm_base_url": cfg.get("llm_base_url", ""),
-                               "llm_model": cfg.get("llm_model", ""),
-                               "vision_model": cfg.get("vision_model", ""),
-                               "has_key": bool(cfg.get("llm_key"))})
+        if path == "/api/settings/ai":  # 09 多模型：渠道+任务槽，Key 永不回显
+            cfg = extract_mod.migrate_config(auth.load_config(DATA_DIR))
+            profs = [{"id": p.get("id"), "name": p.get("name"), "base_url": p.get("base_url"),
+                      "models": p.get("models") or [], "has_key": bool(p.get("llm_key"))}
+                     for p in cfg.get("llm_profiles", [])]
+            return self._json({"profiles": profs, "tasks": cfg.get("llm_tasks", {})})
         if path == "/api/documents/unlinked":  # P1 无主凭证（识别失败/待挂接）
             conn = db.connect(DATA_DIR)
             rows = [dict(r) for r in conn.execute(
@@ -535,15 +535,37 @@ class Handler(BaseHTTPRequestHandler):
             out = export_mod.export_zip(DATA_DIR)
             return self._json({"ok": True, "path": str(out), "filename": out.name})
 
-        if path == "/api/settings/ai":
+        if path == "/api/settings/ai":  # 09 保存渠道+任务槽；Key 留空=保持不变（F3）
             if not self._require_unlock():
                 return
-            cfg = auth.load_config(DATA_DIR)
-            for k in ("llm_base_url", "llm_model", "vision_model"):
-                if k in body:
-                    cfg[k] = (body[k] or "").strip()
-            if "llm_key" in body:
-                cfg["llm_key"] = (body["llm_key"] or "").strip()
+            cfg = extract_mod.migrate_config(auth.load_config(DATA_DIR))
+            existing = {p.get("id"): p for p in cfg.get("llm_profiles", [])}
+            new_profs = []
+            for item in (body.get("profiles") or []):
+                pid = item.get("id") or f"p{os.urandom(4).hex()}"
+                old = existing.get(pid, {})
+                key = (item.get("llm_key") or "").strip()
+                new_profs.append({
+                    "id": pid,
+                    "name": (item.get("name") or "未命名").strip()[:50],
+                    "base_url": (item.get("base_url") or "").strip(),
+                    "models": [m.strip() for m in (item.get("models") or []) if m.strip()],
+                    "llm_key": key if key else old.get("llm_key", ""),  # 留空=保持
+                })
+            if new_profs:
+                cfg["llm_profiles"] = new_profs
+            if "tasks" in body:
+                cfg["llm_tasks"] = body.get("tasks") or {}
+            auth.save_config(DATA_DIR, cfg)
+            return self._json({"ok": True})
+
+        if path == "/api/settings/ai/clear-key":  # F3 独立清除，不走"留空"
+            if not self._require_unlock():
+                return
+            cfg = extract_mod.migrate_config(auth.load_config(DATA_DIR))
+            for p in cfg.get("llm_profiles", []):
+                if p.get("id") == body.get("profile_id"):
+                    p["llm_key"] = ""
             auth.save_config(DATA_DIR, cfg)
             return self._json({"ok": True})
 

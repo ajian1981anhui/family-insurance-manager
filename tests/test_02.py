@@ -180,16 +180,24 @@ try:
     check("通道① CLI 入队", r.returncode == 0 and any(x.get("product_name") == "测试_通道①单" for x in d2["items"]),
           (r.stdout or b"").decode()[:60] + (r.stderr or b"").decode()[:60])
 
-    # ---- T10 AI 设置 ----
-    s, d, _ = req("/api/settings/ai", "POST", {"llm_key": "sk-test", "llm_model": "deepseek-chat",
-                 "llm_base_url": "https://api.deepseek.com/v1", "vision_model": ""}, cookie)
+    # ---- T10 AI 设置：09 多模型形态（渠道+任务槽；Key 留空保持/独立清除）----
+    s, d, _ = req("/api/settings/ai", "POST", {
+        "profiles": [{"name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
+                      "models": ["deepseek-chat", "deepseek-v4-flash-vision-exp"], "llm_key": "sk-test"}],
+        "tasks": {"text": {"model": "deepseek-chat"}, "vision": {"model": "deepseek-v4-flash-vision-exp"}}}, cookie)
     check("AI 设置写入", s == 200)
     s, d, _ = req("/api/settings/ai")
-    check("AI 设置读取", d.get("llm_model") == "deepseek-chat" and d.get("has_key") is True, str(d)[:80])
+    p0 = d["profiles"][0]
+    check("AI 设置读取", p0.get("has_key") is True and "deepseek-chat" in p0.get("models", []), str(d)[:80])
     check("AI Key 不明文外泄", "sk-test" not in json.dumps(d), str(d)[:80])
-    s, d, _ = req("/api/settings/ai", "POST", {"llm_key": ""}, cookie)
+    s, d, _ = req("/api/settings/ai", "POST", {
+        "profiles": [{"id": p0["id"], "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1",
+                      "models": ["deepseek-chat"]}]}, cookie)  # Key 留空
     s, d, _ = req("/api/settings/ai")
-    check("清 Key 生效", d.get("has_key") is False)
+    check("留空保持Key", d["profiles"][0].get("has_key") is True)
+    s, d, _ = req("/api/settings/ai/clear-key", "POST", {"profile_id": p0["id"]}, cookie)
+    s, d, _ = req("/api/settings/ai")
+    check("清 Key 生效", d["profiles"][0].get("has_key") is False)
 
     # ---- F9 多凭证：挂第二份 PDF 到已确认记录 ----
     s, d, _ = upload(make_text_pdf(b"SECOND_ATTACHMENT_FOR_SAME_POLICY"), "测试_批单.pdf", cookie, policy_id=pending_id)
