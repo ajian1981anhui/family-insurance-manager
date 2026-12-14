@@ -63,6 +63,18 @@ def lan_ip() -> str:
         return "127.0.0.1"
 
 
+def _same_val(a, b) -> bool:
+    """比较字段值是否真变了：字符串'2300' 与数字 2300.0 视为相同（防类型误判）。"""
+    if (a in (None, "")) and (b in (None, "")):
+        return True
+    if str(a) == str(b):
+        return True
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "BaoXian/1.0"
 
@@ -359,7 +371,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.close()
                 return self._json({"error": err}, 400)
             sources = {k: "人工" for k in body.keys() if k in validate.FIELD_WHITELIST
-                       and body.get(k) not in (None, "") and str(body.get(k)) != str(row[k] or "")}
+                       and body.get(k) not in (None, "") and not _same_val(body.get(k), row[k])}
             for k in validate.FIELD_WHITELIST:
                 sources.setdefault(k, "AI")
             conn.execute(
@@ -402,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 prev = {}
             for k in validate.FIELD_WHITELIST:
-                if k in body and body.get(k) is not None and str(body.get(k)) != str(row[k] or ""):
+                if k in body and body.get(k) is not None and not _same_val(body.get(k), row[k]):
                     prev[k] = "人工"
                 else:
                     prev.setdefault(k, "AI" if row["source"] == "AI" else "人工")

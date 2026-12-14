@@ -235,6 +235,20 @@ try:
     row = [x for x in d["items"] if x["id"] == pid_f4][0]
     fs = json.loads(row.get("field_sources") or "{}")
     check("F4 编辑后标人工", fs.get("premium") == "人工" and fs.get("product_name") == "AI", str(fs))
+    # F4 类型误判回归：全字段"同值"确认（字符串形式）不应把数字字段标成人工
+    qi_f4b = {"product_name": "测试_F4同值", "insurance_type": "医疗", "is_short": 1,
+              "premium": 321, "sum_insured": 654, "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi_f4b).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    pid_f4b = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    req(f"/api/policies/{pid_f4b}/confirm", "POST",
+        {"product_name": "测试_F4同值", "insurance_type": "医疗", "is_short": "1",
+         "premium": "321", "sum_insured": "654", "start_date": "2026-01-01", "end_date": "2026-12-31"}, cookie)
+    s, d, _ = req("/api/policies")
+    row2 = [x for x in d["items"] if x["id"] == pid_f4b][0]
+    fs2 = json.loads(row2.get("field_sources") or "{}")
+    check("F4 同值不误标", fs2.get("premium") == "AI" and fs2.get("is_short") == "AI", str(fs2))
+    req(f"/api/policies/{pid_f4b}", "DELETE", cookie=cookie)
     req(f"/api/policies/{pid_f4}", "DELETE", cookie=cookie)
 
     # F11 确认路径续保提示 + 仅短险 + 同险种
