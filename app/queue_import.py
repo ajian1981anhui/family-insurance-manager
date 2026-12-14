@@ -37,6 +37,7 @@ def main():
     if err:
         print(json.dumps({"ok": False, "error": err}, ensure_ascii=False))
         sys.exit(1)
+    db.init(DATA_DIR)  # 容错迁移（老库补列）
     conn = db.connect(DATA_DIR)
     cur = conn.execute(
         """INSERT INTO policies(person_id, policyholder, insurer, product_name, insurance_type,
@@ -52,7 +53,7 @@ def main():
     if pdf:
         src = Path(pdf).expanduser()
         if src.exists():
-            rel = Path("pdfs") / f"{src.stem[:40]}_{src.name}"
+            rel = Path("pdfs") / f"{now_iso().replace('-', '').replace(' ', '_').replace(':', '')}_{src.name}"
             (DATA_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, DATA_DIR / rel)
             import hashlib
