@@ -3,6 +3,24 @@ let state = {};
 let policyItems = [];
 let memberItems = [];
 let pendingItems = [];
+let personFilter = 'all';
+let statFilter = '';
+
+const VIEW_TITLES = { home: '保单主页', pending: '待确认', members: '家庭成员',
+  overview: '全家总览', expiry: '到期提醒', settings: '设置' };
+
+function showView(name) {
+  if (!VIEW_TITLES[name]) name = 'home';
+  document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+  const el = $('view-' + name);
+  if (el) el.classList.remove('hidden');
+  document.querySelectorAll('.nav-item,.tab-item').forEach(a =>
+    a.classList.toggle('active', a.dataset.view === name));
+  $('viewTitle').textContent = VIEW_TITLES[name];
+  if (name === 'home') { personFilter = 'all'; statFilter = ''; renderHome(); }
+}
+function route() { showView((location.hash.replace('#/', '') || 'home')); }
+window.addEventListener('hashchange', route);
 
 async function api(path, opts = {}) {
   const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
@@ -40,6 +58,52 @@ function needUnlock() {
     });
 }
 
+function personName(p) {
+  if (p.person_id) { const m = memberItems.find(x => x.id === p.person_id); if (m) return m.name; }
+  return p.insured_name || '—';
+}
+
+function renderHome() {
+  const total = policyItems.length;
+  const active = policyItems.filter(p => p.status === '生效中' && !p.expired).length;
+  const soon = policyItems.filter(p => !p.expired && p.days_left !== null && p.days_left <= 30).length;
+  const over = policyItems.filter(p => p.expired).length;
+  const stat = (label, n, key) =>
+    `<span class="stat ${statFilter === key && key !== '' ? 'on' : ''}" onclick="setStatFilter('${key}')"><b>${n}</b> ${label}</span>`;
+  $('statsBar').innerHTML =
+    stat('总保单', total, '') + stat('生效中', active, 'active') +
+    stat('30天内到期', soon, 'soon') + stat('已过期', over, 'expired');
+
+  const chips = ['<span class="chip ' + (personFilter === 'all' ? 'on' : '') + '" onclick="setPersonFilter(\'all\')">全家</span>']
+    .concat(memberItems.map(m =>
+      `<span class="chip ${personFilter == m.id ? 'on' : ''}" onclick="setPersonFilter(${m.id})">${m.name}</span>`));
+  $('personChips').innerHTML = chips.join('');
+
+  let rows = policyItems.slice();
+  if (personFilter !== 'all') rows = rows.filter(p => String(p.person_id) === String(personFilter));
+  if (statFilter === 'active') rows = rows.filter(p => p.status === '生效中' && !p.expired);
+  if (statFilter === 'soon') rows = rows.filter(p => !p.expired && p.days_left !== null && p.days_left <= 30);
+  if (statFilter === 'expired') rows = rows.filter(p => p.expired);
+
+  $('policyTable').innerHTML = rows.length ? `<table>
+    <thead><tr><th>被保人</th><th>产品名</th><th>险种</th><th>起止日期</th><th>保费</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>${rows.map(p => `<tr>
+      <td data-label="被保人">${personName(p)}</td>
+      <td data-label="产品名">${p.product_name || '(未命名)'}</td>
+      <td data-label="险种">${p.insurance_type || ''}</td>
+      <td data-label="起止日期">${p.start_date || ''} ~ ${p.end_date || '—'}</td>
+      <td data-label="保费">${p.premium ?? ''}</td>
+      <td data-label="状态"><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span></td>
+      <td data-label="操作">${state.unlocked ? `<button class="btn ghost mini" onclick="editPolicy(${p.id})">改</button>
+        <button class="btn ghost mini" onclick="delPolicy(${p.id})">删</button>` : ''}
+        ${(p.documents || []).length ? `<a class="mini-link" href="/api/documents/${p.documents[0].id}" target="_blank">凭证</a>` : ''}</td>
+    </tr>`).join('')}</tbody></table>`
+    : '<p class="dim">没有符合条件的保单。</p>';
+}
+
+window.setPersonFilter = (id) => { personFilter = id; renderHome(); };
+window.setStatFilter = (key) => { statFilter = (statFilter === key && key !== '') ? '' : key; renderHome(); };
+
 async function refresh() {
   state = await api('/api/state');
   $('today').textContent = '今天 ' + state.today;
@@ -52,32 +116,23 @@ async function refresh() {
   $('unlockBtn').classList.toggle('hidden', !state.has_password || state.unlocked);
   $('lockBtn').classList.toggle('hidden', !state.unlocked);
 
-  const members = await api('/api/members');
-  memberItems = members.items;
-  const policies = await api('/api/policies');
-  policyItems = policies.items;
-  const pend = await api('/api/pending');
-  pendingItems = pend.items;
+  memberItems = (await api('/api/members')).items;
+  policyItems = (await api('/api/policies')).items;
+  pendingItems = (await api('/api/pending')).items;
 
-  $('pendingCard').classList.toggle('hidden', pendingItems.length === 0);
-  $('pendingList').innerHTML = pendingItems.map(p => `<div class="item">
-      <div><div class="title">${p.product_name || '(待确认保单)'} · ${p.insurance_type || ''}</div>
-      <div class="dim">${p.insured_name || ''} ${p.insurer || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
-      <div>${state.unlocked ? `<button class="btn" onclick="confirmPolicy(${p.id})">确认入库</button>
-      <button class="btn ghost" onclick="editPolicy(${p.id}, true)">改</button>
-      <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : '<span class="badge">先点右上角「解锁编辑」</span>'}</div>
-    </div>`).join('');
+  const pb = $('pendingBadge');
+  pb.textContent = pendingItems.length;
+  pb.classList.toggle('hidden', pendingItems.length === 0);
 
-  $('policyList').innerHTML = policyItems.length
-    ? policyItems.map(p => `<div class="item">
-        <div><div class="title">${p.product_name || '(未命名保单)'} · ${p.insurance_type || ''}</div>
-        <div class="dim">${p.insurer || ''} ${p.policy_no || ''} · ${p.start_date} ~ ${p.end_date || '—'}
-        ${(p.documents || []).length ? ' · 凭证' + p.documents.length + '份' : ''}</div></div>
-        <div><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span>
-        ${state.unlocked ? `<button class="btn ghost" onclick="editPolicy(${p.id})">改</button>
-        <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : ''}</div>
+  $('pendingList').innerHTML = pendingItems.length
+    ? pendingItems.map(p => `<div class="item">
+        <div><div class="title">${p.product_name || '(待确认保单)'} · ${p.insurance_type || ''}</div>
+        <div class="dim">${p.insured_name || ''} ${p.insurer || ''} · ${p.start_date} ~ ${p.end_date || '—'}</div></div>
+        <div>${state.unlocked ? `<button class="btn" onclick="confirmPolicy(${p.id})">确认入库</button>
+        <button class="btn ghost" onclick="editPolicy(${p.id}, true)">改</button>
+        <button class="btn ghost" onclick="delPolicy(${p.id})">删</button>` : '<span class="badge">先点右上角「解锁编辑」</span>'}</div>
       </div>`).join('')
-    : '<p class="dim">暂无保单。点上面「手动录入保单」或上传 PDF 开始（AI 自动填表）。</p>';
+    : '<p class="dim">暂无待确认记录。</p>';
 
   $('memberList').innerHTML = memberItems.length
     ? memberItems.map(m => `<div class="member-row">
@@ -88,6 +143,8 @@ async function refresh() {
         <button class="btn ghost mini" onclick="delMember(${m.id})">删</button>` : ''}
       </div>`).join('')
     : '<p class="dim">暂无成员。点上面「添加成员」录入。</p>';
+
+  renderHome();
 }
 
 function memberOptions(sel) {
@@ -101,25 +158,33 @@ function policyFormHtml(p) {
   const docsList = docs.map(x =>
     `<div class="item"><a href="/api/documents/${x.id}" target="_blank">${x.doc_type || '凭证'} · 查看 PDF</a></div>`).join('');
   return `
-    <div class="field"><label>被保人姓名（来自原件/AI 识别）</label><input id="pInsuredName" value="${d.insured_name || ''}"></div>
-    <div class="field"><label>被保人（选成员）</label><select id="pPerson">${memberOptions(d.person_id)}</select>
-      <button type="button" class="btn ghost" onclick="addMemberFromInsured()">把上面姓名加为成员并选中</button></div>
-    <div class="field"><label>投保人</label><input id="pHolder" value="${d.policyholder || ''}"></div>
-    <div class="field"><label>产品名</label><input id="pName" value="${d.product_name || ''}"></div>
-    <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${d.insurance_type || ''}"></div>
-    <div class="field"><label>短险/长险</label><select id="pShort">
-      <option value="1" ${d.is_short != 0 ? 'selected' : ''}>短险</option>
-      <option value="0" ${d.is_short == 0 ? 'selected' : ''}>长险</option></select></div>
-    <div class="field"><label>保险公司</label><input id="pInsurer" value="${d.insurer || ''}"></div>
-    <div class="field"><label>保单号</label><input id="pNo" value="${d.policy_no || ''}"></div>
-    <div class="field"><label>生效日</label><input id="pStart" type="date" value="${d.start_date || ''}"></div>
-    <div class="field"><label>到期日</label><input id="pEnd" type="date" value="${d.end_date || ''}"></div>
-    <div class="field"><label>保额</label><input id="pSum" type="number" value="${d.sum_insured ?? ''}"></div>
-    <div class="field"><label>保费</label><input id="pPrem" type="number" value="${d.premium ?? ''}"></div>
-    <div class="field"><label>缴费方式</label><input id="pPay" value="${d.payment_method || ''}"></div>
-    <div class="field"><label>状态</label><select id="pStatus">
-      ${['生效中', '已满期', '已退保', '被替换'].map(s =>
-        `<option ${d.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <fieldset class="fgroup"><legend>人</legend>
+      <div class="field"><label>被保人姓名（来自原件/AI 识别）</label><input id="pInsuredName" value="${d.insured_name || ''}"></div>
+      <div class="field"><label>被保人（选成员）</label><select id="pPerson">${memberOptions(d.person_id)}</select>
+        <button type="button" class="btn ghost mini" onclick="addMemberFromInsured()">把上面姓名加为成员并选中</button></div>
+      <div class="field"><label>投保人</label><input id="pHolder" value="${d.policyholder || ''}"></div>
+    </fieldset>
+    <fieldset class="fgroup"><legend>产品</legend>
+      <div class="field"><label>产品名</label><input id="pName" value="${d.product_name || ''}"></div>
+      <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${d.insurance_type || ''}"></div>
+      <div class="field"><label>短险/长险</label><select id="pShort">
+        <option value="1" ${d.is_short != 0 ? 'selected' : ''}>短险</option>
+        <option value="0" ${d.is_short == 0 ? 'selected' : ''}>长险</option></select></div>
+      <div class="field"><label>保险公司</label><input id="pInsurer" value="${d.insurer || ''}"></div>
+      <div class="field"><label>保单号</label><input id="pNo" value="${d.policy_no || ''}"></div>
+    </fieldset>
+    <fieldset class="fgroup"><legend>期限</legend>
+      <div class="field"><label>生效日</label><input id="pStart" type="date" value="${d.start_date || ''}"></div>
+      <div class="field"><label>到期日</label><input id="pEnd" type="date" value="${d.end_date || ''}"></div>
+      <div class="field"><label>状态</label><select id="pStatus">
+        ${['生效中', '已满期', '已退保', '被替换'].map(s =>
+          `<option ${d.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    </fieldset>
+    <fieldset class="fgroup"><legend>费用</legend>
+      <div class="field"><label>保额</label><input id="pSum" type="number" value="${d.sum_insured ?? ''}"></div>
+      <div class="field"><label>保费</label><input id="pPrem" type="number" value="${d.premium ?? ''}"></div>
+      <div class="field"><label>缴费方式</label><input id="pPay" value="${d.payment_method || ''}"></div>
+    </fieldset>
     ${d.id ? `<div class="field"><label>凭证 PDF（${docs.length} 份，可挂多份，选中即上传）</label>${docsList || '<p class="dim">暂无凭证</p>'}
       <input type="file" id="attachPdf" accept=".pdf" onchange="attachPdf()"></div>` : ''}`;
 }
@@ -314,7 +379,7 @@ $('pdfInput').onchange = async (e) => {
     const r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
     let msg = r.warning || '';
     const ex = r.extract || {};
-    if (ex.status === 'ok') msg += (msg ? '\n' : '') + 'AI 已填好待确认表单，请到「待确认队列」核对。';
+    if (ex.status === 'ok') msg += (msg ? '\n' : '') + 'AI 已填好待确认表单，请到「待确认」核对。';
     else if (ex.message) msg += (msg ? '\n' : '') + ex.message;
     if (msg) alert(msg);
     refresh();
@@ -322,4 +387,5 @@ $('pdfInput').onchange = async (e) => {
   e.target.value = '';
 };
 
+route();
 refresh().catch(e => document.body.insertAdjacentHTML('beforeend', '<p class="warn">加载失败：' + e.message + '</p>'));
