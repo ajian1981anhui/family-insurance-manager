@@ -126,6 +126,17 @@ async function refresh() {
   $('unlockBtn').classList.toggle('hidden', !state.has_password || state.unlocked);
   $('lockBtn').classList.toggle('hidden', !state.unlocked);
 
+  api('/api/settings/ai').then(cfg => {  // 当前使用摘要（09 可见性）
+    const t = cfg.tasks || {};
+    const nm = tt => {
+      const p = cfg.profiles.find(x => x.id === (tt || {}).profile_id)
+        || cfg.profiles.find(x => (x.models || []).includes((tt || {}).model))
+        || cfg.profiles[0];
+      return p ? `${p.name} / ${(tt || {}).model || (p.models || [])[0] || '?'}` : '未配置';
+    };
+    $('aiCurrent').textContent = `当前使用：填表 = ${nm(t.text)}｜看图 = ${nm(t.vision)}`;
+  }).catch(() => {});
+
   memberItems = (await api('/api/members')).items;
   policyItems = (await api('/api/policies')).items;
   pendingItems = (await api('/api/pending')).items;
@@ -386,11 +397,18 @@ $('clearPwBtn').onclick = () => {
 function drawLlmModal() {
   const st = window._llmState;
   const profs = st.profs;
+  const t = st.tasks || {};
+  const usage = (i, m) => {
+    const hit = [];
+    if (st._selText === i + '|' + m) hit.push('填表');
+    if (st._selVision === i + '|' + m) hit.push('看图');
+    return hit.length ? ` <span class="badge on">${hit.join('+')}使用中</span>` : '';
+  };
   const profHtml = profs.map((p, i) => `
     <fieldset class="fgroup"><legend>渠道 ${i + 1}</legend>
       <div class="field"><label>名称</label><input data-k="name" data-i="${i}" value="${p.name || ''}"></div>
       <div class="field"><label>API 地址</label><input data-k="base_url" data-i="${i}" value="${p.base_url || ''}"></div>
-      <div class="field"><label>模型名（逗号分隔）</label><input data-k="models" data-i="${i}" value="${(p.models || []).join(', ')}"></div>
+      <div class="field"><label>模型名（逗号分隔）${(p.models || []).map((m, j) => usage(i, m)).join('')}</label><input data-k="models" data-i="${i}" value="${(p.models || []).join(', ')}"></div>
       <div class="field"><label>API Key ${p.has_key ? '（已配置，留空=保持不变）' : '（未配置）'}</label>
         <input data-k="llm_key" data-i="${i}" type="password" value="" autocomplete="new-password"></div>
       ${p.id ? `<button type="button" class="btn ghost mini" onclick="clearLlmKey('${p.id}')">清除 Key</button>` : ''}
@@ -398,15 +416,14 @@ function drawLlmModal() {
     </fieldset>`).join('');
   const taskOpts = sel => profs.flatMap((p, i) => (p.models || []).map(m =>
     `<option value="${i}|${m}" ${sel === i + '|' + m ? 'selected' : ''}>${p.name} / ${m}</option>`)).join('');
-  const t = st.tasks || {};
   $('modalBody').innerHTML = `
-    <p class="dim">渠道 = 一家模型服务商（地址+Key+模型名）。Key 只进不出，保存后不回显。留空 Key = 保持原样。</p>
+    <fieldset class="fgroup"><legend>★ 现在用哪个（可随时切换，保存即生效）</legend>
+      <div class="field"><label>电子 PDF 填表用</label><select id="taskText">${taskOpts(st._selText)}</select></div>
+      <div class="field"><label>扫描件看图用</label><select id="taskVision">${taskOpts(st._selVision)}</select></div>
+    </fieldset>
+    <p class="dim">下面是模型渠道（一家服务商一条）。Key 只进不出，留空 = 保持不变。</p>
     ${profHtml}
-    <button type="button" class="btn ghost mini" onclick="addLlmProf()">＋ 添加渠道</button>
-    <fieldset class="fgroup"><legend>任务分配（可跨服务商混搭）</legend>
-      <div class="field"><label>填表识别用</label><select id="taskText">${taskOpts(st._selText)}</select></div>
-      <div class="field"><label>看图识别用</label><select id="taskVision">${taskOpts(st._selVision)}</select></div>
-    </fieldset>`;
+    <button type="button" class="btn ghost mini" onclick="addLlmProf()">＋ 添加渠道</button>`;
 }
 
 window.addLlmProf = () => { window._llmState.profs.push({ name: '', base_url: '', models: [], llm_key: '' }); drawLlmModal(); };
