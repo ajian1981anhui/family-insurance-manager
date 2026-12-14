@@ -37,6 +37,18 @@
       <button class="btn" id="quickAddBtn">➕ 添加保单</button>
     </div>
     <div id="personChips" class="chips"></div>
+    <div class="row" id="tableTools" style="margin-top:0">
+      <label class="dim">分组
+        <select id="groupBySel" onchange="setGroup(this.value)">
+          <option value="none">不分组</option>
+          <option value="type">按险种</option>
+          <option value="insured">按被保人</option>
+          <option value="status">按状态</option>
+        </select>
+      </label>
+      <button class="btn ghost mini" id="manualModeBtn" onclick="toggleManual()">🔧 手动排序：关</button>
+      <span class="dim" id="sortHint"></span>
+    </div>
     <div id="policyTable" class="table-wrap"><p class="dim">加载中…</p></div>
     <div class="row"><button class="btn ghost" id="reloadBtn">刷新</button></div>
   </section>

@@ -61,6 +61,7 @@ def init(data_dir: Path):
         "ALTER TABLE documents ADD COLUMN extract_status TEXT DEFAULT '未提取'",
         "ALTER TABLE policies ADD COLUMN field_sources TEXT DEFAULT ''",
         "ALTER TABLE policies ADD COLUMN insured_name TEXT DEFAULT ''",
+        "ALTER TABLE policies ADD COLUMN sort_order INTEGER DEFAULT 0",  # 10 手动排序
     ):
         try:
             conn.execute(stmt)

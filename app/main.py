@@ -363,6 +363,19 @@ class Handler(BaseHTTPRequestHandler):
                 resp["suggest_replace"] = suggest  # F11 疑似续保，人工决定是否关联
             return self._json(resp)
 
+        if path == "/api/policies/reorder":  # 10 手动排序：一次性提交整表顺序
+            if not self._require_unlock():
+                return
+            order = body.get("order") or []
+            if not isinstance(order, list):
+                return self._json({"error": "order 必须是 id 列表"}, 400)
+            conn = db.connect(DATA_DIR)
+            for i, pid in enumerate(order):
+                conn.execute("UPDATE policies SET sort_order=? WHERE id=?", (i, int(pid)))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
         m = re.fullmatch(r"/api/policies/(\d+)/mark-replaced", path)  # 08 短险替换闭环：老单翻牌
         if m:
             if not self._require_unlock():

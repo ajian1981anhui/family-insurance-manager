@@ -38,6 +38,9 @@ main { margin-left: 186px; padding: 18px 22px 30px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eef1f5; white-space: nowrap; }
 th { color: #888; font-weight: 500; font-size: 12px; border-bottom: 1px solid #e2e6ec; }
+th.sorted { color: #1a5fb4; }
+th[onclick] { cursor: pointer; user-select: none; }
+tr.group-head td { background: #f0f5fb; font-weight: 600; color: #14325c; font-size: 13px; padding: 8px 12px; }
 tbody tr:hover { background: #f7fafd; }
 tr:last-child td { border-bottom: 0; }
 .mini-link { font-size: 12px; color: #1a5fb4; margin-left: 6px; text-decoration: none; }

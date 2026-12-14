@@ -95,21 +95,88 @@ function renderHome() {
   if (statFilter === 'soon') rows = rows.filter(p => !p.expired && p.days_left !== null && p.days_left <= 30);
   if (statFilter === 'expired') rows = rows.filter(p => p.expired);
 
-  $('policyTable').innerHTML = rows.length ? `<table>
-    <thead><tr><th>被保人</th><th>产品名</th><th>险种</th><th>起止日期</th><th>保费</th><th>状态</th><th>操作</th></tr></thead>
-    <tbody>${rows.map(p => `<tr>
+  // 10 排序：手动模式 → sort_order；否则按表头列
+  rows = sortRows(rows);
+  const gKey = { type: p => p.insurance_type || '未分类', insured: p => personName(p),
+    status: p => p.expired ? '已过期' : ((p.days_left !== null && p.days_left <= 30) ? '30天内到期' : '生效中') }[groupBy];
+  const cell = (p) => `<tr>
       <td data-label="被保人">${personName(p)}</td>
       <td data-label="产品名">${p.product_name || '(未命名)'}</td>
       <td data-label="险种">${p.insurance_type || ''}</td>
       <td data-label="起止日期">${p.start_date || ''} ~ ${p.end_date || '—'}</td>
       <td data-label="保费">${p.premium ?? ''}</td>
       <td data-label="状态"><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span></td>
-      <td data-label="操作">${state.unlocked ? `<button class="btn ghost mini" onclick="editPolicy(${p.id})">改</button>
+      <td data-label="操作">${manualMode ? `<button class="btn ghost mini" onclick="moveRow(${p.id},-1)" title="上移">↑</button>
+        <button class="btn ghost mini" onclick="moveRow(${p.id},1)" title="下移">↓</button> ` : ''}
+        ${state.unlocked ? `<button class="btn ghost mini" onclick="editPolicy(${p.id})">改</button>
         <button class="btn ghost mini" onclick="delPolicy(${p.id})">删</button>` : ''}
         ${(p.documents || []).length ? `<a class="mini-link" href="/api/documents/${p.documents[0].id}" target="_blank">凭证</a>` : ''}</td>
-    </tr>`).join('')}</tbody></table>`
+    </tr>`;
+  const th = (key, label) => {
+    const on = sortBy === key ? (sortDir === 1 ? '▲' : '▼') : '';
+    return `<th class="${sortBy === key ? 'sorted' : ''}" onclick="setSort('${key}')">${label} ${on}</th>`;
+  };
+  let body = '';
+  if (!rows.length) {
+    body = '';
+  } else if (gKey) {
+    const groups = {};
+    rows.forEach(p => { const k = gKey(p); (groups[k] = groups[k] || []).push(p); });
+    body = Object.entries(groups).map(([k, ps]) =>
+      `<tr class="group-head"><td colspan="7">▶ ${k}（${ps.length} 条）</td></tr>` + ps.map(cell).join('')).join('');
+  } else {
+    body = rows.map(cell).join('');
+  }
+  $('policyTable').innerHTML = rows.length ? `<table>
+    <thead><tr>${th('insured', '被保人')}${th('product', '产品名')}${th('type', '险种')}${th('dates', '起止日期')}${th('premium', '保费')}${th('urgency', '状态')}${th('none', '操作')}</tr></thead>
+    <tbody>${body}</tbody></table>`
     : '<p class="dim">没有符合条件的保单。</p>';
+  $('manualModeBtn').textContent = `🔧 手动排序：${manualMode ? '开' : '关'}`;
+  $('groupBySel').value = groupBy;
+  $('sortHint').textContent = manualMode ? '手动模式：↑↓ 调整全表顺序（建议在「全家」视图下排），关掉后回到表头排序'
+    : `当前排序：${({ insured: '被保人', product: '产品名', type: '险种', dates: '起止日期', premium: '保费', urgency: '到期紧急度' })[sortBy] || '—'}${sortDir === 1 ? ' 升序' : ' 降序'}（点表头切换）`;
 }
+
+let sortBy = 'urgency', sortDir = 1, groupBy = 'none';
+let manualMode = localStorage.getItem('bx_manual_sort') === '1';
+
+function sortRows(rows) {
+  if (manualMode) return rows.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id);
+  const cmp = {
+    insured: (a, b) => personName(a).localeCompare(personName(b), 'zh'),
+    product: (a, b) => (a.product_name || '').localeCompare(b.product_name || '', 'zh'),
+    type: (a, b) => (a.insurance_type || '').localeCompare(b.insurance_type || '', 'zh'),
+    dates: (a, b) => (a.start_date || '').localeCompare(b.start_date || ''),
+    premium: (a, b) => (a.premium ?? 0) - (b.premium ?? 0),
+    urgency: (a, b) => (a.expired - b.expired) || ((a.days_left ?? 9e9) - (b.days_left ?? 9e9)),
+  }[sortBy] || (() => 0);
+  return rows.slice().sort((a, b) => cmp(a, b) * sortDir);
+}
+
+window.setSort = (key) => {
+  if (key === 'none') return;
+  if (manualMode) return alert('手动排序模式开着——先关掉它才能用表头排序');
+  if (sortBy === key) sortDir = -sortDir; else { sortBy = key; sortDir = 1; }
+  renderHome();
+};
+window.setGroup = (v) => { groupBy = v; renderHome(); };
+window.toggleManual = () => {
+  manualMode = !manualMode;
+  localStorage.setItem('bx_manual_sort', manualMode ? '1' : '0');
+  renderHome();
+};
+window.moveRow = async (id, dir) => {
+  const full = policyItems.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id);
+  const i = full.findIndex(x => x.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= full.length) return;
+  [full[i], full[j]] = [full[j], full[i]];
+  try {
+    await api('/api/policies/reorder', { method: 'POST', body: JSON.stringify({ order: full.map(x => x.id) }) });
+    full.forEach((x, k) => x.sort_order = k);
+    renderHome();
+  } catch (e) { alert(e.message); }
+};
 
 window.setPersonFilter = (id) => { personFilter = id; renderHome(); };
 window.setStatFilter = (key) => { statFilter = (statFilter === key && key !== '') ? '' : key; renderHome(); };
