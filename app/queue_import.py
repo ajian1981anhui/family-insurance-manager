@@ -13,7 +13,7 @@ APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
 import db  # noqa: E402
 import validate  # noqa: E402
-from util import now_iso  # noqa: E402
+from util import archive_name, now_iso  # noqa: E402
 
 
 def _resolve_data_dir() -> Path:
@@ -53,7 +53,10 @@ def main():
     if pdf:
         src = Path(pdf).expanduser()
         if src.exists():
-            rel = Path("pdfs") / f"{now_iso().replace('-', '').replace(' ', '_').replace(':', '')}_{src.name}"
+            used = {x.name for x in (DATA_DIR / "pdfs").glob("*")} if (DATA_DIR / "pdfs").exists() else set()
+            fname = archive_name(fields["product_name"], fields["insured_name"],
+                                 fields["start_date"], fields["end_date"], "正本", used)
+            rel = Path("pdfs") / fname  # 标准命名：产品_被保人_起-止.pdf
             (DATA_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, DATA_DIR / rel)
             import hashlib

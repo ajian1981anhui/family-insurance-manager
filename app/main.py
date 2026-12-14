@@ -25,7 +25,7 @@ import db  # noqa: E402
 import export as export_mod  # noqa: E402
 import extract as extract_mod  # noqa: E402
 import validate  # noqa: E402
-from util import days_to_expiry, is_expired, now_iso, today  # noqa: E402
+from util import archive_name, days_to_expiry, is_expired, now_iso, today  # noqa: E402
 
 PROJECT_DIR = APP_DIR.parent
 PORT = int(os.environ.get("BXS_PORT", "8520"))
@@ -463,13 +463,28 @@ class Handler(BaseHTTPRequestHandler):
             if dup:
                 conn.close()
                 return self._json({"ok": False, "error": "该 PDF 已传过", "existing_id": dup["id"]})
-            rel = Path("pdfs") / f"{today().replace('-', '')}_{filename}"
+            doc_type = body.get("doc_type", "正本")
+            if body.get("policy_id"):  # 挂到已有记录 → 按保单字段规范命名
+                prow = conn.execute(
+                    """SELECT p.product_name, p.insured_name, p.start_date, p.end_date,
+                              s.name AS person_name FROM policies p
+                       LEFT JOIN persons s ON s.id = p.person_id WHERE p.id=?""",
+                    (body.get("policy_id"),)).fetchone()
+                if prow:
+                    used = {x.name for x in (DATA_DIR / "pdfs").glob("*")} if (DATA_DIR / "pdfs").exists() else set()
+                    fname = archive_name(prow["product_name"], prow["insured_name"] or prow["person_name"],
+                                         prow["start_date"], prow["end_date"], doc_type, used)
+                    rel = Path("pdfs") / fname
+                else:
+                    rel = Path("pdfs") / f"{today().replace('-', '')}_{filename}"
+            else:  # 未识别前临时名，识别成功后按标准改档
+                rel = Path("pdfs") / f"{today().replace('-', '')}_{filename}"
             (DATA_DIR / rel).parent.mkdir(parents=True, exist_ok=True)
             (DATA_DIR / rel).write_bytes(data)
             cur = conn.execute(
                 "INSERT INTO documents(policy_id, file_path, doc_type, uploaded_at, file_hash, extract_status)"
                 " VALUES(?,?,?,?,?,'未提取')",
-                (body.get("policy_id"), str(rel).replace("\\", "/"), body.get("doc_type", "正本"),
+                (body.get("policy_id"), str(rel).replace("\\", "/"), doc_type,
                  now_iso(), file_hash))
             doc_id = cur.lastrowid
             conn.commit()
@@ -569,6 +584,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"ok": True})
         self._json({"error": "未找到"}, 404)
 
+    def _rename_archive(self, doc, product, insured, start, end, doc_type) -> str:
+        """按标准命名（产品_被保人_起-止.pdf）改档，返回新相对路径。"""
+        old_rel = doc["file_path"]
+        used = {x.name for x in (DATA_DIR / "pdfs").glob("*")} if (DATA_DIR / "pdfs").exists() else set()
+        used.discard(Path(old_rel).name)
+        fname = archive_name(product, insured, start, end, doc_type, used)
+        old_path = DATA_DIR / old_rel
+        new_rel = f"pdfs/{fname}"
+        if old_rel != new_rel and old_path.exists():
+            try:
+                old_path.rename(DATA_DIR / new_rel)
+                return new_rel
+            except OSError as e:
+                log.warning("凭证改名失败 %s: %s", old_rel, e)
+        return old_rel
+
     def _run_extract(self, doc_id: int) -> dict:
         """对凭证触发 AI 提取（F5：已提取过不重调；F3：结果进待确认）。"""
         conn = db.connect(DATA_DIR)
@@ -603,8 +634,12 @@ class Handler(BaseHTTPRequestHandler):
                  fields.get("status", "生效中"), fields.get("insured_name", ""),
                  fields.get("policyholder", ""), now_iso()))
             pending_id = cur.lastrowid
-            conn.execute("UPDATE documents SET policy_id=?, extract_json=?, extract_status='已提取' WHERE id=?",
-                         (pending_id, json.dumps(fields, ensure_ascii=False), doc_id))
+            # 识别成功即按标准命名改档（产品_被保人_起-止.pdf）
+            new_rel = self._rename_archive(doc, fields.get("product_name"),
+                                           fields.get("insured_name"), fields.get("start_date"),
+                                           fields.get("end_date"), doc["doc_type"])
+            conn.execute("UPDATE documents SET policy_id=?, extract_json=?, extract_status='已提取', file_path=? WHERE id=?",
+                         (pending_id, json.dumps(fields, ensure_ascii=False), new_rel, doc_id))
             conn.commit()
             conn.close()
             return {"status": "ok", "fields": fields, "pending_id": pending_id}

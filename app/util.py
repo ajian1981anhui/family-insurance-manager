@@ -1,8 +1,10 @@
-"""日期工具：北京时间划日；到期日当天有效，次日起算过期（F10）。"""
+"""日期工具：北京时间划日；到期日当天有效，次日起算过期（F10）。凭证命名规范（2026-12-14）。"""
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 TZ_BEIJING = timezone(timedelta(hours=8))
+_BAD_CHARS = re.compile(r'[\\/:*?"<>|]')
 
 
 def today():
@@ -26,3 +28,23 @@ def days_to_expiry(end_date: str) -> int:
 
 def now_iso() -> str:
     return datetime.now(TZ_BEIJING).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def archive_name(product, insured, start, end, doc_type="正本", used=None) -> str:
+    """标准凭证名（2026-12-14 用户定）：产品_被保人_起-止[_类型][_N].pdf"""
+    def clean(s, fallback):
+        s = _BAD_CHARS.sub("，", str(s or "").strip()) or fallback
+        return s[:60]
+    name = f"{clean(product, '未命名')}_{clean(insured, '未知')}_" \
+           f"{str(start or '').replace('-', '') or '00000000'}-{str(end or '').replace('-', '') or '长期'}"
+    if doc_type and doc_type != "正本":
+        name += "_" + clean(doc_type, "凭证")
+    name += ".pdf"
+    if used is not None:  # 同名防重：_2、_3…
+        stem, dot, ext = name.partition(".")
+        candidate, i = name, 1
+        while candidate in used:
+            i += 1
+            candidate = f"{stem}_{i}{dot}{ext}"
+        name = candidate
+    return name

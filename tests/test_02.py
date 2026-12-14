@@ -330,6 +330,31 @@ try:
     req(f"/api/policies/{new_r}", "DELETE", cookie=cookie)
     req(f"/api/policies/{old_r}", "DELETE", cookie=cookie)
 
+    # ===== 标准命名（2026-12-14 用户定）：产品_被保人_起-止.pdf =====
+    import shutil as _sh
+    src_pdf = TMP / "原始乱名.pdf"
+    src_pdf.write_bytes(make_text_pdf())
+    qi_n = {"pdf": str(src_pdf), "product_name": "测试_命名产品", "insured_name": "测试_命名人",
+            "insurance_type": "医疗", "is_short": 1, "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi_n).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    doc_n = json.loads((r.stdout or b"{}").decode()).get("document_id")
+    exp_name = "测试_命名产品_测试_命名人_20260101-20261231.pdf"
+    conn = sqlite3.connect(str(TMP / "baoxian.db"))
+    fp = conn.execute("SELECT file_path FROM documents WHERE id=?", (doc_n,)).fetchone()[0]
+    conn.close()
+    check("命名-通道①规范名", fp.endswith(exp_name) and (TMP / fp).exists(), fp)
+    # 通道②：上传识别成功后按 mock 字段改名
+    s, d, _ = upload(make_text_pdf(b"RENAME_ME_PLEASE_" + b"x" * 60), "乱七八糟原名.pdf", cookie)
+    ex = d.get("extract") or {}
+    did = d.get("id")
+    conn = sqlite3.connect(str(TMP / "baoxian.db"))
+    fp2 = conn.execute("SELECT file_path FROM documents WHERE id=?", (did,)).fetchone()[0]
+    conn.close()
+    exp2 = r"测试_识别产品_测试_识别被保人_20260101-20261231(_\d+)?\.pdf$"
+    import re as _re2
+    check("命名-通道②识别后改名", ex.get("status") == "ok" and bool(_re2.search(exp2, fp2)) and (TMP / fp2).exists(), fp2)
+
 finally:
     proc.terminate()
     shutil.rmtree(TMP, ignore_errors=True)
