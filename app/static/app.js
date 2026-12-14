@@ -80,10 +80,13 @@ async function refresh() {
     : '<p class="dim">暂无保单。点上面「手动录入保单」或上传 PDF 开始（AI 自动填表）。</p>';
 
   $('memberList').innerHTML = memberItems.length
-    ? memberItems.map(m => `<div class="item"><div class="title">${m.name}</div>
-        <div class="dim">${m.role || ''} ${m.note || ''}</div>
-        ${state.unlocked ? `<button class="btn ghost" onclick="editMember(${m.id})">改</button>
-        <button class="btn ghost" onclick="delMember(${m.id})">删</button>` : ''}</div>`).join('')
+    ? memberItems.map(m => `<div class="member-row">
+        <span class="name">${m.name}</span>
+        ${m.role ? `<span class="role">${m.role}</span>` : ''}
+        <span class="note">${m.note || ''}</span>
+        ${state.unlocked ? `<button class="btn ghost mini" onclick="editMember(${m.id})">改</button>
+        <button class="btn ghost mini" onclick="delMember(${m.id})">删</button>` : ''}
+      </div>`).join('')
     : '<p class="dim">暂无成员。点上面「添加成员」录入。</p>';
 }
 

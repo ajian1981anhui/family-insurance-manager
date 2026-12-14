@@ -9,6 +9,12 @@ main { max-width: 860px; margin: 0 auto; padding: 16px; display: grid; gap: 14px
 .list { display: grid; gap: 8px; }
 .item { border: 1px solid #e3e6ea; border-radius: 8px; padding: 10px 12px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: center; }
 .item .title { font-weight: 600; }
+.member-row { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid #eef1f5; }
+.member-row:last-child { border-bottom: 0; }
+.member-row .name { font-weight: 600; font-size: 14px; min-width: 64px; }
+.member-row .role { font-size: 12px; color: #555; background: #eef1f5; border-radius: 999px; padding: 1px 10px; white-space: nowrap; }
+.member-row .note { font-size: 12px; color: #999; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.mini { padding: 3px 10px; font-size: 12px; border-radius: 6px; }
 .dim { color: #888; font-size: 12px; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .big { font-size: 16px; color: #1a5fb4; word-break: break-all; }
