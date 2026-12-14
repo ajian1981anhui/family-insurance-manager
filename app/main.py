@@ -216,6 +216,15 @@ class Handler(BaseHTTPRequestHandler):
                                "llm_model": cfg.get("llm_model", ""),
                                "vision_model": cfg.get("vision_model", ""),
                                "has_key": bool(cfg.get("llm_key"))})
+        if path == "/api/documents/unlinked":  # P1 无主凭证（识别失败/待挂接）
+            conn = db.connect(DATA_DIR)
+            rows = [dict(r) for r in conn.execute(
+                "SELECT id, file_path, doc_type, extract_status, uploaded_at FROM documents"
+                " WHERE policy_id IS NULL ORDER BY uploaded_at DESC")]
+            conn.close()
+            for r in rows:
+                r["filename"] = Path(r["file_path"]).name
+            return self._json({"items": rows})
         m = re.fullmatch(r"/api/documents/(\d+)", path)
         if m:
             conn = db.connect(DATA_DIR)
@@ -365,9 +374,13 @@ class Handler(BaseHTTPRequestHandler):
                  fields["status"], fields["replaces_id"], fields["insured_name"],
                  json.dumps(sources, ensure_ascii=False),
                  "人工" if any(v == "人工" for v in sources.values()) else "AI", pid))
+            suggest = self._suggest_replace(conn, fields, exclude_id=pid)  # F11 确认路径也要查续保
             conn.commit()
             conn.close()
-            return self._json({"ok": True})
+            resp = {"ok": True}
+            if suggest:
+                resp["suggest_replace"] = suggest
+            return self._json(resp)
 
         m = re.fullmatch(r"/api/policies/(\d+)", path)
         if m:
@@ -376,17 +389,34 @@ class Handler(BaseHTTPRequestHandler):
             fields, err = validate.validate_policy(body)
             if err:
                 return self._json({"error": err}, 400)
+            pid = int(m.group(1))
             conn = db.connect(DATA_DIR)
+            row = conn.execute("SELECT * FROM policies WHERE id=?", (pid,)).fetchone()
+            if not row:
+                conn.close()
+                return self._json({"error": "记录不存在"}, 404)
+            # F4：编辑后来源标记跟着更新（改动字段→人工，未动保留原标记）
+            prev = {}
+            try:
+                prev = json.loads(row["field_sources"] or "{}")
+            except ValueError:
+                prev = {}
+            for k in validate.FIELD_WHITELIST:
+                if k in body and body.get(k) is not None and str(body.get(k)) != str(row[k] or ""):
+                    prev[k] = "人工"
+                else:
+                    prev.setdefault(k, "AI" if row["source"] == "AI" else "人工")
             conn.execute(
                 """UPDATE policies SET person_id=?, policyholder=?, insurer=?, product_name=?,
                    insurance_type=?, is_short=?, policy_no=?, sum_insured=?, premium=?,
                    payment_method=?, start_date=?, end_date=?, status=?, replaces_id=?,
-                   insured_name=? WHERE id=?""",
+                   insured_name=?, field_sources=? WHERE id=?""",
                 (fields["person_id"], fields["policyholder"], fields["insurer"],
                  fields["product_name"], fields["insurance_type"], fields["is_short"],
                  fields["policy_no"], fields["sum_insured"], fields["premium"],
                  fields["payment_method"], fields["start_date"], fields["end_date"],
-                 fields["status"], fields["replaces_id"], fields["insured_name"], int(m.group(1))))
+                 fields["status"], fields["replaces_id"], fields["insured_name"],
+                 json.dumps(prev, ensure_ascii=False), pid))
             conn.commit()
             conn.close()
             return self._json({"ok": True})
@@ -436,6 +466,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self._json(self._run_extract(int(m.group(1))))
 
+        m = re.fullmatch(r"/api/documents/(\d+)/attach", path)  # 无主凭证挂到记录
+        if m:
+            if not self._require_unlock():
+                return
+            try:
+                policy_id = int(body.get("policy_id"))
+            except (TypeError, ValueError):
+                return self._json({"error": "请选择要挂到的保单"}, 400)
+            conn = db.connect(DATA_DIR)
+            if not conn.execute("SELECT id FROM policies WHERE id=?", (policy_id,)).fetchone():
+                conn.close()
+                return self._json({"error": "保单不存在"}, 404)
+            conn.execute("UPDATE documents SET policy_id=? WHERE id=?", (policy_id, int(m.group(1))))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
         if path == "/api/settings/ai":
             if not self._require_unlock():
                 return
@@ -452,6 +499,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _do_delete(self):
         path = urllib.parse.urlparse(self.path).path
+        m = re.fullmatch(r"/api/documents/(\d+)", path)  # 删无主凭证（连文件）
+        if m:
+            if not self._require_unlock():
+                return
+            conn = db.connect(DATA_DIR)
+            doc = conn.execute("SELECT file_path FROM documents WHERE id=?", (int(m.group(1)),)).fetchone()
+            if doc:
+                conn.execute("DELETE FROM documents WHERE id=?", (int(m.group(1)),))
+                conn.commit()
+                try:
+                    (DATA_DIR / doc["file_path"]).unlink(missing_ok=True)
+                except OSError as e:
+                    log.warning("凭证文件删除失败 %s: %s", doc["file_path"], e)
+            conn.close()
+            return self._json({"ok": True})
         m = re.fullmatch(r"/api/members/(\d+)", path)
         if m:
             if not self._require_unlock():
@@ -531,15 +593,19 @@ class Handler(BaseHTTPRequestHandler):
         return result
 
     def _suggest_replace(self, conn, fields, exclude_id=None) -> list:
-        """F11 同人同产品（包含匹配）→ 疑似续保建议，宁多勿漏；排除自己。"""
+        """F11 疑似续保/替换：**仅短险**触发（2026-12-14 用户澄清：长期险不发生替换）。
+        同人 + 同险种 + 产品名包含匹配（宁多勿漏）；排除自己。"""
+        if int(fields.get("is_short", 1) or 1) != 1:
+            return []  # 长期险不替换
         name = (fields.get("product_name") or "").strip()
         if not name:
             return []
-        core = name[:4]  # 取前 4 字做包含匹配（宁多勿漏）
+        core = name[:4]
         rows = conn.execute(
             """SELECT id, person_id, product_name, end_date, status FROM policies
-               WHERE pending=0 AND status='生效中' AND product_name LIKE ?""",
-            (f"%{core}%",)).fetchall()
+               WHERE pending=0 AND status='生效中' AND is_short=1
+                 AND insurance_type=? AND product_name LIKE ?""",
+            (fields.get("insurance_type", ""), f"%{core}%")).fetchall()
         out = []
         for r in rows:
             if exclude_id and r["id"] == exclude_id:

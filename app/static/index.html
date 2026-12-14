@@ -41,6 +41,10 @@
   <section id="view-pending" class="view hidden">
     <h2>待确认队列<span class="dim">（AI/通道①填好的，核对后确认入库）</span></h2>
     <div id="pendingList" class="list"><p class="dim">暂无待确认记录。</p></div>
+    <div class="card">
+      <h3>未挂接凭证<span class="dim">（识别失败/没配视觉模型的 PDF——可重试识别、挂到保单或删除）</span></h3>
+      <div id="unlinkedList" class="list"><p class="dim">暂无。</p></div>
+    </div>
   </section>
 
   <section id="view-members" class="view hidden">

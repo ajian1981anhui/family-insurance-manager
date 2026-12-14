@@ -134,6 +134,17 @@ async function refresh() {
       </div>`).join('')
     : '<p class="dim">暂无待确认记录。</p>';
 
+  const unlinked = (await api('/api/documents/unlinked')).items || [];
+  $('unlinkedList').innerHTML = unlinked.length
+    ? unlinked.map(x => `<div class="item">
+        <div><div class="title">${x.filename || x.file_path}</div>
+        <div class="dim">${x.doc_type || '凭证'} · ${x.extract_status || ''} · ${x.uploaded_at || ''}</div></div>
+        <div>${state.unlocked ? `<button class="btn ghost mini" onclick="retryExtract(${x.id})">重新识别</button>
+        <button class="btn ghost mini" onclick="attachDoc(${x.id})">挂到保单</button>
+        <button class="btn ghost mini" onclick="delDoc(${x.id})">删</button>` : ''}</div>
+      </div>`).join('')
+    : '<p class="dim">暂无。</p>';
+
   $('memberList').innerHTML = memberItems.length
     ? memberItems.map(m => `<div class="member-row">
         <span class="name">${m.name}</span>
@@ -166,7 +177,10 @@ function policyFormHtml(p) {
     </fieldset>
     <fieldset class="fgroup"><legend>产品</legend>
       <div class="field"><label>产品名</label><input id="pName" value="${d.product_name || ''}"></div>
-      <div class="field"><label>险种（意外/医疗/重疾/寿险/社保）</label><input id="pType" value="${d.insurance_type || ''}"></div>
+      <div class="field"><label>险种</label><select id="pType">
+        <option value="">（未定）</option>
+        ${['意外', '医疗', '重疾', '寿险', '社保'].map(t =>
+          `<option ${d.insurance_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="field"><label>短险/长险</label><select id="pShort">
         <option value="1" ${d.is_short != 0 ? 'selected' : ''}>短险</option>
         <option value="0" ${d.is_short == 0 ? 'selected' : ''}>长险</option></select></div>
@@ -227,7 +241,9 @@ window.confirmPolicy = (id) => {
   openModal('核对并确认入库', policyFormHtml(p),
     async () => {
       try {
-        await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(collectPolicyForm()) });
+        const r = await api(`/api/policies/${id}/confirm`, { method: 'POST', body: JSON.stringify(collectPolicyForm()) });
+        const link = maybeSuggest(r);  // F11 确认路径续保提示（仅短险）
+        if (link) await api('/api/policies/' + id, { method: 'POST', body: JSON.stringify({ ...collectPolicyForm(), replaces_id: link }) });
         refresh();
       } catch (e) { alert(e.message); return false; }
     });
@@ -271,6 +287,37 @@ window.editPolicy = (id, isPending) => {
         refresh();
       } catch (e) { alert(e.message); return false; }
     });
+};
+
+window.retryExtract = async (id) => {
+  if (!state.unlocked) return needUnlock();
+  try {
+    const r = await api(`/api/documents/${id}/extract`, { method: 'POST', body: '{}' });
+    if (r.status === 'ok') { alert('识别成功，已进「待确认队列」'); }
+    else alert(r.message || '识别未完成');
+    refresh();
+  } catch (e) { alert(e.message); }
+};
+
+window.attachDoc = (id) => {
+  if (!state.unlocked) return needUnlock();
+  const opts = policyItems.map(p =>
+    `<option value="${p.id}">#${p.id} ${p.product_name || '(未命名)'}（${personName(p)}）</option>`).join('');
+  openModal('挂到保单',
+    `<div class="field"><label>选择要挂到的保单</label><select id="attachTarget">${opts || '<option value="">暂无保单</option>'}</select></div>`,
+    async () => {
+      const pid = $('attachTarget').value;
+      if (!pid) return alert('请先选择保单');
+      try { await api(`/api/documents/${id}/attach`, { method: 'POST', body: JSON.stringify({ policy_id: pid }) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
+};
+
+window.delDoc = async (id) => {
+  if (!state.unlocked) return needUnlock();
+  if (!confirm('确定删除这份凭证 PDF？')) return;
+  try { await api('/api/documents/' + id, { method: 'DELETE' }); refresh(); }
+  catch (e) { alert(e.message); }
 };
 
 window.attachPdf = async () => {

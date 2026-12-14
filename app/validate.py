@@ -3,6 +3,7 @@ import re
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 STATUSES = {"生效中", "已满期", "已退保", "被替换"}
+INSURANCE_TYPES = {"意外", "医疗", "重疾", "寿险", "社保"}  # F2 定死五类（F8 校验）
 # F2 固定 13 项字段白名单（F10：身份证号等多余字段一律丢弃）
 FIELD_WHITELIST = ("person_id", "insured_name", "policyholder", "insurer", "product_name",
                    "insurance_type", "is_short", "policy_no", "sum_insured", "premium",
@@ -48,6 +49,9 @@ def validate_policy(body):
     status = body.get("status") or "生效中"
     if status not in STATUSES:
         return None, f"状态只能是：{'/'.join(sorted(STATUSES))}"
+    ins_type = (body.get("insurance_type") or "").strip()
+    if ins_type and ins_type not in INSURANCE_TYPES:
+        return None, f"险种只能是：{'/'.join(sorted(INSURANCE_TYPES))}（可留空）"
     try:
         is_short = int(body.get("is_short", 1))
     except (TypeError, ValueError):

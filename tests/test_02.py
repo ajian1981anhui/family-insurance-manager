@@ -65,11 +65,11 @@ def make_text_pdf(text=b"TEST_POLICY_TEXT_INSURED hello world this is a long ins
     return out
 
 
-def make_blank_pdf():
+def make_blank_pdf(seed=0):
     from pypdf import PdfWriter
     import io
     w = PdfWriter()
-    w.add_blank_page(200, 100)
+    w.add_blank_page(200 + seed, 100 + seed)  # 尺寸带种子，保证每次字节不同（避免被去重拦截）
     buf = io.BytesIO()
     w.write(buf)
     return buf.getvalue()
@@ -211,6 +211,86 @@ try:
     r.add_header("Cookie", cookie)
     with urllib.request.urlopen(r, timeout=30) as resp:
         check("导出可用", resp.status == 200 and resp.headers.get("Content-Type") == "application/zip")
+
+    # ===== 审查批次 B（2026-12-14）=====
+    # F8 险种枚举
+    s, d, _ = req("/api/policies", "POST", {"product_name": "x", "insurance_type": "储蓄险",
+                 "start_date": "2026-01-01", "end_date": "2026-12-31"}, cookie)
+    check("F8 野词险种拒绝", s == 400 and "意外" in d.get("error", ""), f"{s} {d}")
+    s, d, _ = req("/api/policies", "POST", {"product_name": "测试_F8合法", "insurance_type": "寿险",
+                 "is_short": 0, "start_date": "2026-01-01", "end_date": "2046-01-01"}, cookie)
+    check("F8 合法险种通过", s == 200)
+    req(f"/api/policies/{d['id']}", "DELETE", cookie=cookie)
+
+    # F4 确认后编辑 → 来源标记更新（用 AI 单验证：确认时全 AI，编辑后该字段转人工）
+    qi_f4 = {"product_name": "测试_F4AI单", "insurance_type": "意外", "is_short": 1,
+             "premium": 100, "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi_f4).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    pid_f4 = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    req(f"/api/policies/{pid_f4}/confirm", "POST", {}, cookie)
+    req(f"/api/policies/{pid_f4}", "POST", {"product_name": "测试_F4AI单", "insurance_type": "意外",
+        "is_short": 1, "premium": 200, "start_date": "2026-01-01", "end_date": "2026-12-31"}, cookie)
+    s, d, _ = req("/api/policies")
+    row = [x for x in d["items"] if x["id"] == pid_f4][0]
+    fs = json.loads(row.get("field_sources") or "{}")
+    check("F4 编辑后标人工", fs.get("premium") == "人工" and fs.get("product_name") == "AI", str(fs))
+    req(f"/api/policies/{pid_f4}", "DELETE", cookie=cookie)
+
+    # F11 确认路径续保提示 + 仅短险 + 同险种
+    s, d, _ = req("/api/policies", "POST", {"product_name": "测试_短险甲", "insurance_type": "意外",
+                 "is_short": 1, "start_date": "2025-01-01", "end_date": "2026-01-01"}, cookie)
+    old_short = d["id"]
+    s, d, _ = req("/api/policies", "POST", {"product_name": "测试_长险乙", "insurance_type": "寿险",
+                 "is_short": 0, "start_date": "2016-01-01", "end_date": "2046-01-01"}, cookie)
+    old_long = d["id"]
+    qi2 = {"product_name": "测试_短险甲2026", "insurance_type": "意外", "is_short": 1,
+           "start_date": "2026-01-02", "end_date": "2027-01-01"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi2).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    pend_id = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    s, d, _ = req(f"/api/policies/{pend_id}/confirm", "POST", {}, cookie)
+    sugg = d.get("suggest_replace") or []
+    check("F11 确认路径提示", s == 200 and any(x["id"] == old_short for x in sugg), str(sugg)[:80])
+    req(f"/api/policies/{pend_id}", "DELETE", cookie=cookie)
+    qi3 = {"product_name": "测试_长险乙2026", "insurance_type": "寿险", "is_short": 0,
+           "start_date": "2046-01-02", "end_date": "2076-01-01"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi3).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    pend2 = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    s, d, _ = req(f"/api/policies/{pend2}/confirm", "POST", {}, cookie)
+    check("F11 长险不提示", s == 200 and not d.get("suggest_replace"), str(d)[:80])
+    req(f"/api/policies/{pend2}", "DELETE", cookie=cookie)
+    qi4 = {"product_name": "测试_短险甲2027", "insurance_type": "医疗", "is_short": 1,
+           "start_date": "2027-01-02", "end_date": "2028-01-01"}
+    r = subprocess.run([sys.executable, str(ROOT / "app" / "queue_import.py")], input=json.dumps(qi4).encode(),
+                       capture_output=True, env=dict(env), timeout=30)
+    pend3 = json.loads((r.stdout or b"{}").decode()).get("pending_id")
+    s, d, _ = req(f"/api/policies/{pend3}/confirm", "POST", {}, cookie)
+    check("F11 不同险种不提示", s == 200 and not d.get("suggest_replace"), str(d)[:80])
+    req(f"/api/policies/{pend3}", "DELETE", cookie=cookie)
+    req(f"/api/policies/{old_short}", "DELETE", cookie=cookie)
+    req(f"/api/policies/{old_long}", "DELETE", cookie=cookie)
+
+    # P1 孤儿凭证：列表/重试/挂接/删除
+    s, d, _ = upload(make_blank_pdf(1), "测试_孤儿件.pdf", cookie)
+    orphan_id = d.get("id")
+    s, d, _ = req("/api/documents/unlinked")
+    check("P1 无主凭证可见", s == 200 and any(x["id"] == orphan_id for x in d.get("items", [])), str(d)[:80])
+    s, d, _ = req(f"/api/documents/{orphan_id}/extract", "POST", {}, cookie)
+    check("P1 重试识别可用", s == 200 and d.get("status") in ("need_vision", "ok", "error", "no_key"), str(d)[:60])
+    s, d, _ = req("/api/policies", "POST", {"product_name": "测试_挂接目标", "insurance_type": "医疗",
+                 "is_short": 1, "start_date": "2026-01-01", "end_date": "2026-12-31"}, cookie)
+    tgt = d["id"]
+    s, d, _ = req(f"/api/documents/{orphan_id}/attach", "POST", {"policy_id": tgt}, cookie)
+    check("P1 挂接到记录", s == 200)
+    s, d, _ = req("/api/documents/unlinked")
+    check("P1 挂接后移出孤儿表", all(x["id"] != orphan_id for x in d.get("items", [])))
+    req(f"/api/policies/{tgt}", "DELETE", cookie=cookie)  # 级联删凭证
+    s, d, _ = upload(make_blank_pdf(2), "测试_孤儿件2.pdf", cookie)
+    orphan2 = d.get("id")
+    s, d, _ = req(f"/api/documents/{orphan2}", "DELETE", cookie=cookie)
+    check("P1 孤儿凭证可删", s == 200)
 
 finally:
     proc.terminate()
