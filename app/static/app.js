@@ -432,7 +432,6 @@ $('aiCfgBtn').onclick = async () => {
     profs: cfg.profiles.map(p => ({ ...p, llm_key: '' })),
     tasks: cfg.tasks, _selText: pick('text'), _selVision: pick('vision'),
   };
-  drawLlmModal();
   openModal('AI 识别配置（多模型渠道）', '', async () => {
     const st = window._llmState;
     document.querySelectorAll('#modalBody input[data-k]').forEach(inp => {
@@ -458,6 +457,7 @@ $('aiCfgBtn').onclick = async () => {
       alert('已保存');
     } catch (e) { alert(e.message); return false; }
   });
+  drawLlmModal();  // 开窗后填内容——openModal 会清空内容区，画表单必须在其后
 };
 
 $('backupBtn').onclick = async () => {  // 备份到数据目录 backups\
