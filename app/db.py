@@ -62,6 +62,7 @@ def init(data_dir: Path):
         "ALTER TABLE policies ADD COLUMN field_sources TEXT DEFAULT ''",
         "ALTER TABLE policies ADD COLUMN insured_name TEXT DEFAULT ''",
         "ALTER TABLE policies ADD COLUMN sort_order INTEGER DEFAULT 0",  # 10 手动排序
+        "ALTER TABLE policies ADD COLUMN deleted_at TEXT",  # 12 回收站（NULL=在册）
     ):
         try:
             conn.execute(stmt)

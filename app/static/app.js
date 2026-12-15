@@ -100,6 +100,7 @@ function renderHome() {
   const gKey = { type: p => p.insurance_type || '未分类', insured: p => personName(p),
     status: p => p.expired ? '已过期' : ((p.days_left !== null && p.days_left <= 30) ? '30天内到期' : '生效中') }[groupBy];
   const cell = (p) => `<tr>
+      <td data-label="选"><input type="checkbox" class="rowChk" value="${p.id}"></td>
       <td data-label="被保人">${personName(p)}</td>
       <td data-label="产品名">${p.product_name || '(未命名)'}</td>
       <td data-label="险种">${p.insurance_type || ''}</td>
@@ -109,7 +110,7 @@ function renderHome() {
       <td data-label="操作">${manualMode ? `<button class="btn ghost mini" onclick="moveRow(${p.id},-1)" title="上移">↑</button>
         <button class="btn ghost mini" onclick="moveRow(${p.id},1)" title="下移">↓</button> ` : ''}
         ${state.unlocked ? `<button class="btn ghost mini" onclick="editPolicy(${p.id})">改</button>
-        <button class="btn ghost mini" onclick="delPolicy(${p.id})">删</button>` : ''}
+        <button class="btn ghost mini danger" onclick="delPolicy(${p.id})">删</button>` : ''}
         ${(p.documents || []).length ? `<a class="mini-link" href="/api/documents/${p.documents[0].id}" target="_blank">凭证</a>` : ''}</td>
     </tr>`;
   const th = (key, label) => {
@@ -123,12 +124,12 @@ function renderHome() {
     const groups = {};
     rows.forEach(p => { const k = gKey(p); (groups[k] = groups[k] || []).push(p); });
     body = Object.entries(groups).map(([k, ps]) =>
-      `<tr class="group-head"><td colspan="7">▶ ${k}（${ps.length} 条）</td></tr>` + ps.map(cell).join('')).join('');
+      `<tr class="group-head"><td colspan="8">▶ ${k}（${ps.length} 条）</td></tr>` + ps.map(cell).join('')).join('');
   } else {
     body = rows.map(cell).join('');
   }
   $('policyTable').innerHTML = rows.length ? `<table>
-    <thead><tr>${th('insured', '被保人')}${th('product', '产品名')}${th('type', '险种')}${th('dates', '起止日期')}${th('premium', '保费')}${th('urgency', '状态')}${th('none', '操作')}</tr></thead>
+    <thead><tr><th>选</th>${th('insured', '被保人')}${th('product', '产品名')}${th('type', '险种')}${th('dates', '起止日期')}${th('premium', '保费')}${th('urgency', '状态')}${th('none', '操作')}</tr></thead>
     <tbody>${body}</tbody></table>`
     : '<p class="dim">没有符合条件的保单。</p>';
   $('manualModeBtn').textContent = `🔧 手动排序：${manualMode ? '开' : '关'}`;
@@ -233,6 +234,16 @@ async function refresh() {
       </div>`).join('')
     : '<p class="dim">暂无。</p>';
 
+  const trash = (await api('/api/policies/trash')).items || [];  // 12 回收站
+  $('trashList').innerHTML = trash.length
+    ? trash.map(x => `<div class="item">
+        <div><div class="title">${x.product_name || '(未命名)'} · ${x.insured_name || ''}</div>
+        <div class="dim">删于 ${x.deleted_at || ''} · ${x.days_left !== null && x.days_left >= 0 ? '剩 ' + x.days_left + ' 天' : '待清理'}</div></div>
+        <div>${state.unlocked ? `<button class="btn ghost mini" onclick="restorePolicy(${x.id})">恢复</button>
+        <button class="btn ghost mini danger" onclick="purgePolicy(${x.id})">彻底删除</button>` : ''}</div>
+      </div>`).join('')
+    : '<p class="dim">暂无。</p>';
+
   $('memberList').innerHTML = memberItems.length
     ? memberItems.map(m => `<div class="member-row">
         <span class="name">${m.name}</span>
@@ -288,7 +299,8 @@ function policyFormHtml(p) {
       <div class="field"><label>缴费方式</label><input id="pPay" value="${d.payment_method || ''}"></div>
     </fieldset>
     ${d.id ? `<div class="field"><label>凭证 PDF（${docs.length} 份，可挂多份，选中即上传）</label>${docsList || '<p class="dim">暂无凭证</p>'}
-      <input type="file" id="attachPdf" accept=".pdf" onchange="attachPdf()"></div>` : ''}`;
+      <input type="file" id="attachPdf" accept=".pdf" onchange="attachPdf()"></div>
+      <button type="button" class="btn ghost danger" onclick="trashFromEdit(${d.id})">🗑 删除此保单（进回收站）</button>` : ''}`;
 }
 
 function collectPolicyForm() {
@@ -316,10 +328,46 @@ async function linkReplace(newId, body, link) {
   await api(`/api/policies/${link}/mark-replaced`, { method: 'POST', body: '{}' });  // 08 短险闭环：老单翻牌
 }
 
-window.delPolicy = async (id) => {
+window.delPolicy = (id) => {  // 12 软删进回收站（弹窗明示后果+凭证去向）
+  const p = policyItems.find(x => x.id === id) || {};
+  openModal('删除保单（进回收站，保留 30 天可恢复）',
+    `<p>将删除：<b>${p.product_name || '(未命名)'}</b>（${personName(p)}）</p>
+     <div class="field"><label>凭证 PDF 怎么处理？</label>
+       <label><input type="radio" name="docKeep" value="keep"> 留档存证（只删记录，PDF 留在 pdfs，可重新挂）</label><br>
+       <label><input type="radio" name="docKeep" value="drop" checked> 一起删除（随回收站彻底清）</label></div>`,
+    async () => {
+      const keep = (document.querySelector('input[name=docKeep]:checked') || {}).value === 'keep';
+      try { await api(`/api/policies/${id}/trash`, { method: 'POST', body: JSON.stringify({ keep_docs: keep }) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
+};
+
+window.trashFromEdit = (id) => { closeModal(); window.delPolicy(id); };
+
+window.batchTrash = () => {
+  const ids = [...document.querySelectorAll('.rowChk:checked')].map(x => +x.value);
+  if (!ids.length) return alert('请先勾选要删除的保单');
+  openModal(`批量删除 ${ids.length} 张保单（进回收站，保留 30 天）`,
+    `<div class="field"><label>凭证 PDF 怎么处理？</label>
+       <label><input type="radio" name="docKeep" value="keep"> 留档存证（PDF 留在 pdfs）</label><br>
+       <label><input type="radio" name="docKeep" value="drop" checked> 一起删除</label></div>`,
+    async () => {
+      const keep = (document.querySelector('input[name=docKeep]:checked') || {}).value === 'keep';
+      try { await api('/api/policies/trash-batch', { method: 'POST', body: JSON.stringify({ ids, keep_docs: keep }) }); refresh(); }
+      catch (e) { alert(e.message); return false; }
+    });
+};
+
+window.restorePolicy = async (id) => {
   if (!state.unlocked) return needUnlock();
-  if (!confirm('确定删除这条保单？它的凭证 PDF 也会一起删除。')) return;
-  await api('/api/policies/' + id, { method: 'DELETE' }); refresh();
+  try { await api(`/api/policies/${id}/restore`, { method: 'POST', body: '{}' }); refresh(); }
+  catch (e) { alert(e.message); }
+};
+window.purgePolicy = async (id) => {
+  if (!state.unlocked) return needUnlock();
+  if (!confirm('彻底删除：记录和凭证 PDF 将无法恢复，确定？')) return;
+  try { await api('/api/policies/' + id, { method: 'DELETE' }); refresh(); }
+  catch (e) { alert(e.message); }
 };
 window.delMember = async (id) => {
   if (!state.unlocked) return needUnlock();

@@ -47,6 +47,7 @@
         </select>
       </label>
       <button class="btn ghost mini" id="manualModeBtn" onclick="toggleManual()">🔧 手动排序：关</button>
+      <button class="btn ghost mini danger" id="batchTrashBtn" onclick="batchTrash()">🗑 删除选中</button>
       <span class="dim" id="sortHint"></span>
     </div>
     <div id="policyTable" class="table-wrap"><p class="dim">加载中…</p></div>
@@ -90,6 +91,10 @@
 
   <section id="view-settings" class="view hidden">
     <h2>设置</h2>
+    <div class="card">
+      <h3>回收站<span class="dim">（删除的保单保留 30 天，可恢复或彻底删除）</span></h3>
+      <div id="trashList" class="list"><p class="dim">暂无。</p></div>
+    </div>
     <div class="card">
       <h3>AI 识别配置</h3>
       <p class="dim" id="aiCurrent">当前使用：读取中…</p>

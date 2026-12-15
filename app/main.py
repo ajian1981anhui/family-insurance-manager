@@ -27,7 +27,9 @@ import db  # noqa: E402
 import export as export_mod  # noqa: E402
 import extract as extract_mod  # noqa: E402
 import validate  # noqa: E402
-from util import archive_name, days_to_expiry, is_expired, now_iso, today  # noqa: E402
+from datetime import datetime, timedelta  # noqa: E402
+
+from util import TZ_BEIJING, archive_name, days_to_expiry, is_expired, now_iso, today  # noqa: E402
 
 PROJECT_DIR = APP_DIR.parent
 PORT = int(os.environ.get("BXS_PORT", "8520"))
@@ -187,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
             conn = db.connect(DATA_DIR)
             stats = {
                 "persons": conn.execute("SELECT COUNT(*) c FROM persons").fetchone()["c"],
-                "policies": conn.execute("SELECT COUNT(*) c FROM policies").fetchone()["c"],
+                "policies": conn.execute("SELECT COUNT(*) c FROM policies WHERE deleted_at IS NULL").fetchone()["c"],
                 "documents": conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"],
             }
             conn.close()
@@ -201,10 +203,30 @@ class Handler(BaseHTTPRequestHandler):
             rows = [dict(r) for r in conn.execute("SELECT * FROM persons ORDER BY id")]
             conn.close()
             return self._json({"items": rows})
+        if path == "/api/policies/trash":  # 12 回收站（惰性清理超 30 天）
+            conn = db.connect(DATA_DIR)
+            cutoff = (datetime.now(TZ_BEIJING) - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
+            for r in conn.execute("SELECT id FROM policies WHERE deleted_at IS NOT NULL AND deleted_at < ?",
+                                  (cutoff,)).fetchall():
+                self._purge_policy(conn, r["id"])
+            items = []
+            for r in conn.execute(
+                    "SELECT id, product_name, insured_name, insurance_type, deleted_at FROM policies"
+                    " WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC"):
+                d = dict(r)
+                try:
+                    gone = datetime.strptime(d["deleted_at"], "%Y-%m-%d %H:%M:%S")
+                    d["days_left"] = 30 - (datetime.now(TZ_BEIJING).replace(tzinfo=None) - gone).days
+                except (ValueError, TypeError):
+                    d["days_left"] = None
+                items.append(d)
+            conn.commit()
+            conn.close()
+            return self._json({"items": items})
         if path == "/api/policies":
             conn = db.connect(DATA_DIR)
             rows = []
-            for r in conn.execute("SELECT * FROM policies WHERE pending=0 ORDER BY end_date, id"):
+            for r in conn.execute("SELECT * FROM policies WHERE pending=0 AND deleted_at IS NULL ORDER BY end_date, id"):
                 d = dict(r)
                 d["expired"] = is_expired(d["end_date"]) if d["end_date"] else False
                 d["days_left"] = days_to_expiry(d["end_date"]) if d["end_date"] else None
@@ -378,6 +400,42 @@ class Handler(BaseHTTPRequestHandler):
             conn = db.connect(DATA_DIR)
             for i, pid in enumerate(order):
                 conn.execute("UPDATE policies SET sort_order=? WHERE id=?", (i, int(pid)))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
+        m = re.fullmatch(r"/api/policies/(\d+)/trash", path)  # 12 软删除进回收站
+        if m:
+            if not self._require_unlock():
+                return
+            pid = int(m.group(1))
+            conn = db.connect(DATA_DIR)
+            if body.get("keep_docs"):
+                conn.execute("UPDATE documents SET policy_id=NULL WHERE policy_id=?", (pid,))
+            conn.execute("UPDATE policies SET deleted_at=? WHERE id=?", (now_iso(), pid))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
+        m = re.fullmatch(r"/api/policies/(\d+)/restore", path)  # 12 从回收站恢复
+        if m:
+            if not self._require_unlock():
+                return
+            conn = db.connect(DATA_DIR)
+            conn.execute("UPDATE policies SET deleted_at=NULL WHERE id=?", (int(m.group(1)),))
+            conn.commit()
+            conn.close()
+            return self._json({"ok": True})
+
+        if path == "/api/policies/trash-batch":  # 12 批量软删
+            if not self._require_unlock():
+                return
+            ids = body.get("ids") or []
+            conn = db.connect(DATA_DIR)
+            for pid in ids:
+                if body.get("keep_docs"):
+                    conn.execute("UPDATE documents SET policy_id=NULL WHERE policy_id=?", (int(pid),))
+                conn.execute("UPDATE policies SET deleted_at=? WHERE id=?", (now_iso(), int(pid)))
             conn.commit()
             conn.close()
             return self._json({"ok": True})
@@ -629,18 +687,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
             pid = int(m.group(1))
             conn = db.connect(DATA_DIR)
-            docs = conn.execute("SELECT file_path FROM documents WHERE policy_id=?", (pid,)).fetchall()
-            conn.execute("DELETE FROM documents WHERE policy_id=?", (pid,))
-            conn.execute("DELETE FROM policies WHERE id=?", (pid,))
+            self._purge_policy(conn, pid)  # 12 彻底删除（回收站的"彻底删除"也走这）
             conn.commit()
             conn.close()
-            for d in docs:  # 级联清理凭证文件，不留孤儿
-                try:
-                    (DATA_DIR / d["file_path"]).unlink(missing_ok=True)
-                except OSError as e:
-                    log.warning("凭证文件删除失败 %s: %s", d["file_path"], e)
             return self._json({"ok": True})
         self._json({"error": "未找到"}, 404)
+
+    def _purge_policy(self, conn, pid: int):
+        """12 彻底删除：记录+凭证行+凭证文件一并清（回收站/超期清理共用）。"""
+        docs = conn.execute("SELECT file_path FROM documents WHERE policy_id=?", (pid,)).fetchall()
+        conn.execute("DELETE FROM documents WHERE policy_id=?", (pid,))
+        conn.execute("DELETE FROM policies WHERE id=?", (pid,))
+        for d in docs:
+            try:
+                (DATA_DIR / d["file_path"]).unlink(missing_ok=True)
+            except OSError as e:
+                log.warning("凭证文件删除失败 %s: %s", d["file_path"], e)
 
     def _rename_archive(self, doc, product, insured, start, end, doc_type) -> str:
         """按标准命名（产品_被保人_起-止.pdf）改档，返回新相对路径。"""
@@ -718,7 +780,7 @@ class Handler(BaseHTTPRequestHandler):
         core = name[:4]
         rows = conn.execute(
             """SELECT id, person_id, product_name, end_date, status FROM policies
-               WHERE pending=0 AND status='生效中' AND is_short=1
+               WHERE pending=0 AND deleted_at IS NULL AND status='生效中' AND is_short=1
                  AND insurance_type=? AND product_name LIKE ?""",
             (fields.get("insurance_type", ""), f"%{core}%")).fetchall()
         out = []

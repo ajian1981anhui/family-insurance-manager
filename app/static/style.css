@@ -69,6 +69,9 @@ tr:last-child td { border-bottom: 0; }
 .btn:hover { background: #154a8c; }
 .btn.ghost { background: #eef1f5; color: #333; }
 .btn.ghost:hover { background: #e2e6ec; }
+.btn.danger { color: #c0392b; }
+.btn.ghost.danger { background: #fdf0ed; color: #c0392b; }
+.btn.ghost.danger:hover { background: #f8ddd6; }
 .btn.mini { padding: 3px 10px; font-size: 12px; border-radius: 6px; }
 .badge { border-radius: 999px; padding: 2px 10px; font-size: 12px; background: #eef1f5; color: #555; }
 .badge.on { background: #e6f4ea; color: #1a7f37; }
