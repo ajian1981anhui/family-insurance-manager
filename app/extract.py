@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import re
 import urllib.request
 from pathlib import Path
 
@@ -27,31 +28,66 @@ PROMPT = """你是保险保单录入助手。从下面的保单内容中提取�
 """
 
 
-def read_text(pdf_path: Path) -> str:
+def _open_reader(pdf_path: Path):
+    """打开 PDF（含加密处理），依赖/密码问题一律报真错，不许装成"扫描件"。"""
     try:
         from pypdf import PdfReader
-    except ImportError as e:  # 缺依赖必须报真错，不许装成"扫描件"
+    except ImportError as e:
         raise RuntimeError(f"pypdf 未安装或环境损坏（{e}）：请执行 pip install pypdf 后重启系统") from e
     try:
         r = PdfReader(str(pdf_path))
-        return "\n".join((p.extract_text() or "") for p in r.pages)
-    except Exception:
-        return ""
+    except Exception as e:
+        raise RuntimeError(f"PDF 打不开（文件损坏或格式异常）：{e}") from e
+    if getattr(r, "is_encrypted", False):
+        try:
+            ok = r.decrypt("")
+        except Exception as e:
+            if "cryptography" in str(e) or "AES" in str(e):
+                raise RuntimeError(f"PDF 是加密的，但解密依赖缺失：请执行 pip install cryptography 后重启系统（{e}）") from e
+            raise RuntimeError(f"PDF 解密失败：{e}") from e
+        if not ok:
+            raise RuntimeError("PDF 设了打开密码，无法自动解密：请用通道①（丢给 WorkBuddy 识别）或手动录入")
+    return r
+
+
+_GARBAGE = re.compile("[\uffff\ufffd\uf000-\uffff]+")
+
+
+def _purify(text: str) -> str:
+    """清洗假文字层（缺 ToUnicode 字体抽出的乱码），留下真文字。"""
+    return _GARBAGE.sub("", text or "")
+
+
+def read_text(pdf_path: Path) -> str:
+    r = _open_reader(pdf_path)
+    try:
+        return "\n".join(_purify(p.extract_text() or "") for p in r.pages)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        if "cryptography" in str(e) or "AES" in str(e):
+            raise RuntimeError(f"PDF 是加密的，但解密依赖缺失：请执行 pip install cryptography 后重启系统（{e}）") from e
+        return ""  # 单页解析瑕疵 → 当无文字，走视觉通道
 
 
 def read_images(pdf_path: Path) -> list:
     """抽出 PDF 内嵌页图（扫描件通常每页一张大图）。"""
+    r = _open_reader(pdf_path)
     imgs = []
     try:
-        from pypdf import PdfReader
-        r = PdfReader(str(pdf_path))
         for page in r.pages:
             for im in page.images:
                 imgs.append(im.data)
                 if len(imgs) >= 4:  # 够用即止，控制成本
                     return imgs
-    except Exception:
-        pass
+    except ImportError as e:  # Pillow 缺失
+        raise RuntimeError(f"图片抽取依赖缺失：请执行 pip install pypdf[image] 后重启系统（{e}）") from e
+    except RuntimeError:
+        raise
+    except Exception as e:
+        if "cryptography" in str(e) or "AES" in str(e):
+            raise RuntimeError(f"PDF 是加密的，但解密依赖缺失：请执行 pip install cryptography 后重启系统（{e}）") from e
+        return imgs
     return imgs
 
 
@@ -141,7 +177,10 @@ def extract(pdf_path: Path, cfg: dict) -> dict:
         except Exception as e:
             return {"status": "error", "message": f"识别失败：{e}"}
     # F6 疑似扫描件 → 视觉通道（任务槽：看图识别用）
-    imgs = read_images(pdf_path)
+    try:
+        imgs = read_images(pdf_path)
+    except RuntimeError as e:
+        return {"status": "error", "message": str(e)}
     if not imgs:
         return {"status": "need_vision", "message": "疑似扫描件且抽不出图片：请用通道①（丢给 WorkBuddy 识别）或手动录入"}
     v_base, v_key, v_model = resolve_task(cfg, "vision")

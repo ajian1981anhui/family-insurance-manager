@@ -375,6 +375,30 @@ try:
     import re as _re2
     check("命名-通道②识别后改名", ex.get("status") == "ok" and bool(_re2.search(exp2, fp2)) and (TMP / fp2).exists(), fp2)
 
+    # ===== 加密 PDF（2026-12-15 事故：cryptography/Pillow 缺失被伪装成"扫描件"）=====
+    from pypdf import PdfReader as _PR, PdfWriter as _PW
+    from io import BytesIO as _BIO
+    # A：AES 加密（空密码）+ 真文字 → 应正常识别
+    src = _PR(_BIO(make_text_pdf()))
+    w = _PW()
+    w.append(src)
+    w.encrypt(user_password="", owner_password="o", algorithm="AES-256")
+    buf = _BIO()
+    w.write(buf)
+    s, d, _ = upload(buf.getvalue(), "加密_空密码.pdf", cookie)
+    ex = d.get("extract") or {}
+    check("加密PDF空密码可识别", ex.get("status") == "ok", str(ex)[:80])
+    # B：带打开密码 → 报真错（必须点名"密码"，不许装扫描件）
+    w2 = _PW()
+    w2.append(src)
+    w2.encrypt(user_password="pw123", owner_password="o", algorithm="AES-256")
+    buf2 = _BIO()
+    w2.write(buf2)
+    s, d, _ = upload(buf2.getvalue(), "加密_有密码.pdf", cookie)
+    ex = d.get("extract") or {}
+    msg = ex.get("message") or ""
+    check("带密码PDF报真错", ex.get("status") == "error" and "密码" in msg and "扫描件" not in msg, str(ex)[:80])
+
 finally:
     proc.terminate()
     shutil.rmtree(TMP, ignore_errors=True)
