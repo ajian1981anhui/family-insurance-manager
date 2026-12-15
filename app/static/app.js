@@ -39,6 +39,32 @@ function bufToB64(buf) {  // 分块转 base64——整包展开会在多 MB PDF 
   return btoa(binary);
 }
 
+// 13 按钮忙碌态：pointerdown 时把 onclick 包一层——按下灰化+⏳，完成/报错恢复，防连点
+function _wrapBusy(btn) {
+  if (btn.__busyWrapped) return;
+  const orig = btn.onclick;
+  if (!orig) return;
+  btn.__busyWrapped = true;
+  btn.onclick = async function (ev) {
+    if (btn.disabled) return;
+    const old = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add('loading');
+    btn.innerHTML = btn.classList.contains('mini') ? '⏳' : '⏳ 处理中…';
+    try {
+      await orig.call(this, ev);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('loading');
+      btn.innerHTML = old;
+    }
+  };
+}
+document.addEventListener('pointerdown', (e) => {
+  const btn = e.target.closest && e.target.closest('button');
+  if (btn) _wrapBusy(btn);
+}, true);
+
 function openModal(title, bodyHtml, onOk) {
   $('modalTitle').textContent = title;
   $('modalBody').innerHTML = bodyHtml;
@@ -632,6 +658,9 @@ $('pdfInput').onchange = async (e) => {
   if (!state.unlocked) { e.target.value = ''; return needUnlock(); }
   const f = e.target.files[0];
   if (!f) return;
+  const lbl = document.querySelector('label[for="pdfInput"]');
+  const oldLbl = lbl ? lbl.innerHTML : '';
+  if (lbl) { lbl.classList.add('loading'); lbl.style.cursor = 'wait'; lbl.innerHTML = '⏳ AI 识别中…（可能要几十秒）'; }
   try {
     const buf = await f.arrayBuffer();
     const b64 = bufToB64(buf);
@@ -644,6 +673,7 @@ $('pdfInput').onchange = async (e) => {
     if (msg) alert(msg);
     refresh();
   } catch (err) { alert('上传失败：' + err.message); }
+  if (lbl) { lbl.classList.remove('loading'); lbl.style.cursor = ''; lbl.innerHTML = oldLbl; }
   e.target.value = '';
 };
 
