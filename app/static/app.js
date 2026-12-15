@@ -333,8 +333,8 @@ window.delPolicy = (id) => {  // 12 软删进回收站（弹窗明示后果+凭�
   openModal('删除保单（进回收站，保留 30 天可恢复）',
     `<p>将删除：<b>${p.product_name || '(未命名)'}</b>（${personName(p)}）</p>
      <div class="field"><label>凭证 PDF 怎么处理？</label>
-       <label><input type="radio" name="docKeep" value="keep"> 留档存证（只删记录，PDF 留在 pdfs，可重新挂）</label><br>
-       <label><input type="radio" name="docKeep" value="drop" checked> 一起删除（随回收站彻底清）</label></div>`,
+       <div class="radio-row"><label><input type="radio" name="docKeep" value="keep"> 留档存证（只删记录，PDF 留在 pdfs，可重新挂）</label></div>
+       <div class="radio-row"><label><input type="radio" name="docKeep" value="drop" checked> 一起删除（随回收站彻底清）</label></div></div>`,
     async () => {
       const keep = (document.querySelector('input[name=docKeep]:checked') || {}).value === 'keep';
       try { await api(`/api/policies/${id}/trash`, { method: 'POST', body: JSON.stringify({ keep_docs: keep }) }); refresh(); }
@@ -349,8 +349,8 @@ window.batchTrash = () => {
   if (!ids.length) return alert('请先勾选要删除的保单');
   openModal(`批量删除 ${ids.length} 张保单（进回收站，保留 30 天）`,
     `<div class="field"><label>凭证 PDF 怎么处理？</label>
-       <label><input type="radio" name="docKeep" value="keep"> 留档存证（PDF 留在 pdfs）</label><br>
-       <label><input type="radio" name="docKeep" value="drop" checked> 一起删除</label></div>`,
+       <div class="radio-row"><label><input type="radio" name="docKeep" value="keep"> 留档存证（PDF 留在 pdfs）</label></div>
+       <div class="radio-row"><label><input type="radio" name="docKeep" value="drop" checked> 一起删除</label></div></div>`,
     async () => {
       const keep = (document.querySelector('input[name=docKeep]:checked') || {}).value === 'keep';
       try { await api('/api/policies/trash-batch', { method: 'POST', body: JSON.stringify({ ids, keep_docs: keep }) }); refresh(); }

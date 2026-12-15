@@ -84,8 +84,12 @@ a { color: #1a5fb4; }
 .modal-box { background: #fff; border-radius: 12px; padding: 18px; width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 10px; max-height: 90vh; }
 .modal-box #modalBody { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding-right: 4px; }
 .modal-box h3 { font-size: 16px; }
-.modal-box input, .modal-box select, .modal-box textarea { width: 100%; padding: 8px 10px; border: 1px solid #ccd3db; border-radius: 8px; font-size: 14px; margin-top: 6px; }
+.modal-box input:not([type="radio"]):not([type="checkbox"]),
+.modal-box select, .modal-box textarea { width: 100%; padding: 8px 10px; border: 1px solid #ccd3db; border-radius: 8px; font-size: 14px; margin-top: 6px; }
 .field label { font-size: 13px; color: #555; }
+.radio-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+.radio-row label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #333; cursor: pointer; margin: 0; }
+.radio-row input[type="radio"] { width: auto; margin: 0; flex: none; }
 .fgroup { border: 1px solid #eef1f5; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
 .fgroup legend { font-size: 13px; color: #1a5fb4; font-weight: 600; padding: 0 6px; }
 @media (min-width: 700px) { .fgroup { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; } .fgroup legend { grid-column: 1 / -1; } }
