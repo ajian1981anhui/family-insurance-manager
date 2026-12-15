@@ -511,7 +511,17 @@ $('unlockBtn').onclick = () => {
     });
 };
 $('lockBtn').onclick = async () => { await api('/api/lock', { method: 'POST', body: '{}' }); refresh(); };
-$('reloadBtn').onclick = refresh;
+// 13b 数据新鲜度自动化：窗口回前台静默拉最新（不丢解锁态）——替代手动"刷新"按钮
+let _lastAutoRefresh = 0;
+function _autoRefresh() {
+  const now = Date.now();
+  if (now - _lastAutoRefresh < 1500) return;  // 防抖：focus+visibilitychange 双触发
+  _lastAutoRefresh = now;
+  if (state.has_password && !state.unlocked) return;  // 浏览模式不打扰
+  refresh();
+}
+window.addEventListener('focus', _autoRefresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) _autoRefresh(); });
 $('quickAddBtn').onclick = () => { location.hash = '#/add'; };
 
 $('changePwBtn').onclick = () => {
