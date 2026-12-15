@@ -51,6 +51,32 @@ def heal_doc(conn, data_dir: Path, doc_id):
     return None
 
 
+def move_docs(conn, data_dir: Path, policy_id: int, to_trash: bool):
+    """12-B：保单凭证文件 pdfs\ ↔ trash\ 搬家（"一起删"搬入 / 恢复搬回），同步 file_path。"""
+    src_dir = data_dir / ("pdfs" if to_trash else "trash")
+    dst_dir = data_dir / ("trash" if to_trash else "pdfs")
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    used = {x.name for x in dst_dir.glob("*")} if dst_dir.exists() else set()
+    for doc in conn.execute("SELECT id, file_path FROM documents WHERE policy_id=?", (policy_id,)):
+        f = data_dir / doc["file_path"]
+        if not f.exists():
+            continue
+        name = f.name
+        if name in used:  # 防重名：_2、_3…
+            stem, dot, ext = name.partition(".")
+            i = 1
+            while name in used:
+                i += 1
+                name = f"{stem}_{i}{dot}{ext}"
+        used.add(name)
+        try:
+            f.rename(dst_dir / name)
+            conn.execute("UPDATE documents SET file_path=? WHERE id=?",
+                         (f"{'trash' if to_trash else 'pdfs'}/{name}", doc["id"]))
+        except OSError:
+            pass
+
+
 def sync_policy_docs(conn, data_dir: Path, policy_id: int):
     """保单字段变更后：凭证先自愈再按规范名归位（改名 + 同步 DB 路径，防重 _2）。"""
     rows = conn.execute("SELECT * FROM documents WHERE policy_id=?", (policy_id,)).fetchall()

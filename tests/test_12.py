@@ -114,6 +114,41 @@ try:
     s, d, _ = req("/api/policies/trash-batch", "POST", {"ids": [pa, pb], "keep_docs": True}, cookie)
     check("A5 批量软删", s == 200 and not in_list(pa) and not in_list(pb), str(d)[:60])
 
+    # ===== B 方案：一起删=文件搬 trash\，去重只认活档案 =====
+    p5 = mk("测试_重传庚")
+    pdf3 = TMP / "重传件.pdf"
+    payload = b"%PDF-1.4\n" + b"z" * 200
+    pdf3.write_bytes(payload)
+    s, d, _ = req("/api/upload", "POST", {"filename": "重传件.pdf",
+        "data_base64": base64.b64encode(payload).decode(), "policy_id": p5}, cookie)
+    doc5 = d.get("id")
+    conn = sqlite3.connect(str(TMP / "baoxian.db"))
+    fp5 = conn.execute("SELECT file_path FROM documents WHERE id=?", (doc5,)).fetchone()[0]
+    conn.close()
+    # 一起删 → 文件搬 trash\
+    req(f"/api/policies/{p5}/trash", "POST", {"keep_docs": False}, cookie)
+    conn = sqlite3.connect(str(TMP / "baoxian.db"))
+    fp5b = conn.execute("SELECT file_path FROM documents WHERE id=?", (doc5,)).fetchone()[0]
+    conn.close()
+    check("B 一起删文件进trash", fp5b.startswith("trash/") and (TMP / fp5b).exists()
+          and not (TMP / fp5).exists(), fp5b)
+    # 同一文件可重新上传（死档案不挡路）
+    s, d, _ = req("/api/upload", "POST", {"filename": "重传件.pdf",
+        "data_base64": base64.b64encode(payload).decode()}, cookie)
+    check("B 删除后可重传", s == 200 and d.get("id") and d.get("id") != doc5, str(d)[:60])
+    new_doc = d.get("id")
+    # 活档案仍去重
+    s, d, _ = req("/api/upload", "POST", {"filename": "重传件.pdf",
+        "data_base64": base64.b64encode(payload).decode()}, cookie)
+    check("B 活档案仍拦截重复", bool(d.get("error")) and
+          ("已传过" in str(d.get("error")) or "未挂接" in str(d.get("error"))), str(d)[:60])
+    # 恢复 → 文件搬回 pdfs\
+    req(f"/api/policies/{p5}/restore", "POST", {}, cookie)
+    conn = sqlite3.connect(str(TMP / "baoxian.db"))
+    fp5c = conn.execute("SELECT file_path FROM documents WHERE id=?", (doc5,)).fetchone()[0]
+    conn.close()
+    check("B 恢复文件回pdfs", fp5c.startswith("pdfs/") and (TMP / fp5c).exists(), fp5c)
+
 finally:
     proc.terminate()
     shutil.rmtree(TMP, ignore_errors=True)

@@ -52,6 +52,7 @@ def init(data_dir: Path):
     data_dir = Path(data_dir)
     (data_dir / "pdfs").mkdir(parents=True, exist_ok=True)
     (data_dir / "backups").mkdir(parents=True, exist_ok=True)
+    (data_dir / "trash").mkdir(parents=True, exist_ok=True)  # 12-B 回收站文件暂存
     conn = connect(data_dir)
     conn.executescript(SCHEMA)
     # 02 模块补列（容错迁移：已有列自动跳过）

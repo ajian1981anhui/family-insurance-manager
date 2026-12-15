@@ -412,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
             conn = db.connect(DATA_DIR)
             if body.get("keep_docs"):
                 conn.execute("UPDATE documents SET policy_id=NULL WHERE policy_id=?", (pid,))
+            else:
+                archive.move_docs(conn, DATA_DIR, pid, to_trash=True)  # 12-B 一起删=文件搬 trash\
             conn.execute("UPDATE policies SET deleted_at=? WHERE id=?", (now_iso(), pid))
             conn.commit()
             conn.close()
@@ -421,8 +423,10 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             if not self._require_unlock():
                 return
+            pid = int(m.group(1))
             conn = db.connect(DATA_DIR)
-            conn.execute("UPDATE policies SET deleted_at=NULL WHERE id=?", (int(m.group(1)),))
+            conn.execute("UPDATE policies SET deleted_at=NULL WHERE id=?", (pid,))
+            archive.move_docs(conn, DATA_DIR, pid, to_trash=False)  # 12-B 文件搬回 pdfs\
             conn.commit()
             conn.close()
             return self._json({"ok": True})
@@ -435,6 +439,8 @@ class Handler(BaseHTTPRequestHandler):
             for pid in ids:
                 if body.get("keep_docs"):
                     conn.execute("UPDATE documents SET policy_id=NULL WHERE policy_id=?", (int(pid),))
+                else:
+                    archive.move_docs(conn, DATA_DIR, int(pid), to_trash=True)
                 conn.execute("UPDATE policies SET deleted_at=? WHERE id=?", (now_iso(), int(pid)))
             conn.commit()
             conn.close()
@@ -547,10 +553,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "文件超过 100MB，请压缩后再传"}, 400)
             file_hash = hashlib.sha256(data).hexdigest()
             conn = db.connect(DATA_DIR)
-            dup = conn.execute("SELECT id, policy_id FROM documents WHERE file_hash=?", (file_hash,)).fetchone()
+            dup = conn.execute(  # 12-B 去重只认活档案：回收站保单的凭证不挡路
+                """SELECT d.id, d.policy_id FROM documents d
+                   LEFT JOIN policies p ON p.id = d.policy_id
+                   WHERE d.file_hash=? AND (d.policy_id IS NULL OR p.deleted_at IS NULL)""",
+                (file_hash,)).fetchone()
             if dup:
                 conn.close()
-                return self._json({"ok": False, "error": "该 PDF 已传过", "existing_id": dup["id"]})
+                msg = ("该 PDF 已在「未挂接凭证」中：可直接重新识别或挂到保单；确要重新上传请先删除那份凭证"
+                       if dup["policy_id"] is None else "该 PDF 已传过（挂在现有保单下）")
+                return self._json({"ok": False, "error": msg, "existing_id": dup["id"]})
             doc_type = body.get("doc_type", "正本")
             if body.get("policy_id"):  # 挂到已有记录 → 按保单字段规范命名
                 prow = conn.execute(
