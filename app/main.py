@@ -21,6 +21,7 @@ from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
+import archive  # noqa: E402  # 11 凭证命名联动
 import auth  # noqa: E402
 import db  # noqa: E402
 import export as export_mod  # noqa: E402
@@ -241,11 +242,16 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/documents/(\d+)", path)
         if m:
             conn = db.connect(DATA_DIR)
-            row = conn.execute("SELECT file_path FROM documents WHERE id=?", (int(m.group(1)),)).fetchone()
+            doc_id = int(m.group(1))
+            rel = archive.heal_doc(conn, DATA_DIR, doc_id)  # 11 断链自愈（规范名→前缀→哈希三级找回）
+            conn.commit()
+            row = conn.execute("SELECT file_path FROM documents WHERE id=?", (doc_id,)).fetchone()
             conn.close()
             if not row:
                 return self._json({"error": "不存在"}, 404)
-            return self._serve_file(DATA_DIR / row["file_path"])
+            if not rel:
+                return self._json({"error": "凭证文件不存在（可能被移动或改名后无法识别）"}, 404)
+            return self._serve_file(DATA_DIR / rel)
         if path == "/api/export":  # 下载到电脑：只走浏览器下载，不写 backups\
             tmp = Path(tempfile.gettempdir()) / \
                 f"保单备份_{now_iso().replace('-', '').replace(' ', '_').replace(':', '')}.zip"
@@ -419,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
                  json.dumps(sources, ensure_ascii=False),
                  "人工" if any(v == "人工" for v in sources.values()) else "AI", pid))
             suggest = self._suggest_replace(conn, fields, exclude_id=pid)  # F11 确认路径也要查续保
+            archive.sync_policy_docs(conn, DATA_DIR, pid)  # 11 确认入库也归位凭证名
             conn.commit()
             conn.close()
             resp = {"ok": True}
@@ -461,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
                  fields["payment_method"], fields["start_date"], fields["end_date"],
                  fields["status"], fields["replaces_id"], fields["insured_name"],
                  json.dumps(prev, ensure_ascii=False), pid))
+            archive.sync_policy_docs(conn, DATA_DIR, pid)  # 11 字段变更 → 凭证改名联动
             conn.commit()
             conn.close()
             return self._json({"ok": True})
