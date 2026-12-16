@@ -48,15 +48,16 @@ function _wrapBusy(btn) {
   btn.onclick = async function (ev) {
     if (btn.disabled) return;
     const old = btn.innerHTML;
+    const busyText = btn.classList.contains('mini') ? '⏳' : '⏳ 处理中…';
     btn.disabled = true;
     btn.classList.add('loading');
-    btn.innerHTML = btn.classList.contains('mini') ? '⏳' : '⏳ 处理中…';
+    btn.innerHTML = busyText;
     try {
       await orig.call(this, ev);
     } finally {
       btn.disabled = false;
       btn.classList.remove('loading');
-      btn.innerHTML = old;
+      if (btn.innerHTML === busyText) btn.innerHTML = old;  // 业务改过文字则不回滚（13c 修正）
     }
   };
 }
@@ -158,7 +159,9 @@ function renderHome() {
     <thead><tr><th>选</th>${th('insured', '被保人')}${th('product', '产品名')}${th('type', '险种')}${th('dates', '起止日期')}${th('premium', '保费')}${th('urgency', '状态')}${th('none', '操作')}</tr></thead>
     <tbody>${body}</tbody></table>`
     : '<p class="dim">没有符合条件的保单。</p>';
-  $('manualModeBtn').textContent = `🔧 手动排序：${manualMode ? '开' : '关'}`;
+  const mmBtn = $('manualModeBtn');  // 开=蓝色实心（激活态），关=灰色描边——状态一眼可见
+  mmBtn.textContent = `🔧 手动排序：${manualMode ? '开' : '关'}`;
+  mmBtn.className = manualMode ? 'btn' : 'btn ghost';
   $('groupBySel').value = groupBy;
   $('sortHint').textContent = manualMode ? '手动模式：↑↓ 调整全表顺序（建议在「全家」视图下排），关掉后回到表头排序'
     : `当前排序：${({ insured: '被保人', product: '产品名', type: '险种', dates: '起止日期', premium: '保费', urgency: '到期紧急度' })[sortBy] || '—'}${sortDir === 1 ? ' 升序' : ' 降序'}（点表头切换）`;
