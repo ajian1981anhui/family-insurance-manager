@@ -65,6 +65,12 @@ document.addEventListener('pointerdown', (e) => {
   const btn = e.target.closest && e.target.closest('button');
   if (btn) _wrapBusy(btn);
 }, true);
+document.addEventListener('change', (e) => {  // 勾选保单才亮「删除选中」
+  if (e.target.classList && e.target.classList.contains('rowChk')) {
+    const n = document.querySelectorAll('.rowChk:checked').length;
+    $('batchTrashBtn').disabled = n === 0;
+  }
+});
 
 function openModal(title, bodyHtml, onOk) {
   $('modalTitle').textContent = title;
@@ -127,18 +133,18 @@ function renderHome() {
   const gKey = { type: p => p.insurance_type || '未分类', insured: p => personName(p),
     status: p => p.expired ? '已过期' : ((p.days_left !== null && p.days_left <= 30) ? '30天内到期' : '生效中') }[groupBy];
   const cell = (p) => `<tr>
-      <td data-label="选"><input type="checkbox" class="rowChk" value="${p.id}"></td>
-      <td data-label="被保人">${personName(p)}</td>
+      <td class="nw" data-label="选"><input type="checkbox" class="rowChk" value="${p.id}"></td>
+      <td class="nw" data-label="被保人">${personName(p)}</td>
       <td data-label="产品名">${p.product_name || '(未命名)'}</td>
-      <td data-label="险种">${p.insurance_type || ''}</td>
-      <td data-label="起止日期">${p.start_date || ''} ~ ${p.end_date || '—'}</td>
-      <td data-label="保费">${p.premium ?? ''}</td>
-      <td data-label="状态"><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span></td>
-      <td data-label="操作">${manualMode ? `<button class="btn ghost mini" onclick="moveRow(${p.id},-1)" title="上移">↑</button>
-        <button class="btn ghost mini" onclick="moveRow(${p.id},1)" title="下移">↓</button> ` : ''}
+      <td class="nw" data-label="险种">${p.insurance_type || ''}</td>
+      <td data-label="起止日期"><span class="d">起 ${p.start_date || '—'}</span><br><span class="d">止 ${p.end_date || '—'}</span></td>
+      <td class="nw" data-label="保费">${p.premium ?? ''}</td>
+      <td class="nw" data-label="状态"><span class="badge ${p.expired ? '' : 'on'}">${p.expired ? '已过期' : (p.days_left !== null ? '剩 ' + p.days_left + ' 天' : p.status)}</span></td>
+      <td class="act" data-label="操作"><span class="act">${manualMode ? `<button class="btn ghost mini" onclick="moveRow(${p.id},-1)" title="上移">↑</button>
+        <button class="btn ghost mini" onclick="moveRow(${p.id},1)" title="下移">↓</button>` : ''}
         ${state.unlocked ? `<button class="btn ghost mini" onclick="editPolicy(${p.id})">改</button>
         <button class="btn ghost mini danger" onclick="delPolicy(${p.id})">删</button>` : ''}
-        ${(p.documents || []).length ? `<a class="mini-link" href="/api/documents/${p.documents[0].id}" target="_blank">凭证</a>` : ''}</td>
+        ${(p.documents || []).length ? `<a class="mini-link" href="/api/documents/${p.documents[0].id}" target="_blank">凭证</a>` : ''}</span></td>
     </tr>`;
   const th = (key, label) => {
     const on = sortBy === key ? (sortDir === 1 ? '▲' : '▼') : '';
@@ -162,6 +168,7 @@ function renderHome() {
   const mmBtn = $('manualModeBtn');  // 开=蓝色实心（激活态），关=灰色描边——状态一眼可见
   mmBtn.textContent = `🔧 手动排序：${manualMode ? '开' : '关'}`;
   mmBtn.className = manualMode ? 'btn' : 'btn ghost';
+  $('batchTrashBtn').disabled = true;  // 重绘后未勾选即灰
   $('groupBySel').value = groupBy;
   $('sortHint').textContent = manualMode ? '手动模式：↑↓ 调整全表顺序（建议在「全家」视图下排），关掉后回到表头排序'
     : `当前排序：${({ insured: '被保人', product: '产品名', type: '险种', dates: '起止日期', premium: '保费', urgency: '到期紧急度' })[sortBy] || '—'}${sortDir === 1 ? ' 升序' : ' 降序'}（点表头切换）`;
