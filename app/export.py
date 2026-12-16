@@ -1,4 +1,5 @@
-"""一键导出（F6）：zip = SQLite + pdfs/ + CSV 清单（成员表、保单表）。
+"""一键导出（F6，2026-12-16 改）：zip = SQLite + CSV 清单（成员表、保单表）。
+**不含 PDF**（用户定：PDF 在 data/pdfs/ 有固定存放地，导出只管表格数据）。
 CSV 用 utf-8-sig（Excel 打开不乱码）；不含身份证号类字段（F3 of 06）。
 """
 import csv
@@ -37,10 +38,6 @@ def export_zip(data_dir: Path, out: Path = None) -> Path:
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(data_dir / "baoxian.db", "baoxian.db")
-        pdfs = data_dir / "pdfs"
-        for f in sorted(pdfs.rglob("*")):
-            if f.is_file():
-                z.write(f, str(Path("pdfs") / f.relative_to(pdfs)))
         z.writestr("csv/成员表.csv", table_csv("persons"))
         z.writestr("csv/保单表.csv", table_csv("policies"))
     conn.close()

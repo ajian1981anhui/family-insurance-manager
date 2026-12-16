@@ -95,6 +95,7 @@ try:
 
     # 导出
     r = urllib.request.Request(BASE + "/api/export")
+    r.add_header("Cookie", cookie)  # 15：整库下载需解锁
     with urllib.request.urlopen(r, timeout=30) as resp:
         check("导出可用", resp.status == 200)
 

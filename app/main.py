@@ -94,6 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             ck[COOKIE_NAME] = token
             ck[COOKIE_NAME]["path"] = "/"
             ck[COOKIE_NAME]["httponly"] = True
+            ck[COOKIE_NAME]["samesite"] = "Strict"  # H5(15) 显式防 CSRF
             self.send_header("Set-Cookie", ck[COOKIE_NAME].OutputString())
         self.end_headers()
         self.wfile.write(body)
@@ -123,9 +124,19 @@ class Handler(BaseHTTPRequestHandler):
         return auth.is_unlocked(self._token())
 
     def _require_unlock(self) -> bool:
-        if self._unlocked():
+        if not auth.has_password(DATA_DIR) or self._unlocked():  # 15：未设密码=没上锁，放行
             return True
         self._json({"error": "需要解锁才能操作"}, 403)
+        return False
+
+    def _is_local(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def _require_view(self) -> bool:
+        """H2-②(15)：本机浏览免密（现状手感）；LAN/远程来访必须解锁后才能看数据。"""
+        if self._is_local() or self._unlocked() or not auth.has_password(DATA_DIR):
+            return True
+        self._json({"error": "远程访问需要解锁才能查看"}, 403)
         return False
 
     def _serve_file(self, path: Path, ctype: str = None, download_name: str = None):
@@ -181,8 +192,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/" or path == "/index.html":
             return self._serve_file(APP_DIR / "static" / "index.html")
-        if path.startswith("/static/"):
-            return self._serve_file(APP_DIR / path.lstrip("/"))
+        if path.startswith("/static/"):  # H1(15) 防路径穿越：解析后必须仍在 static 根内
+            target = (APP_DIR / path.lstrip("/")).resolve()
+            root = (APP_DIR / "static").resolve()
+            if not str(target).startswith(str(root) + os.sep) and target != root:
+                return self._json({"error": "非法路径"}, 403)
+            return self._serve_file(target)
         if path == "/health":
             return self._json({"ok": True})
         if path == "/api/state":
@@ -193,17 +208,25 @@ class Handler(BaseHTTPRequestHandler):
                 "documents": conn.execute("SELECT COUNT(*) c FROM documents").fetchone()["c"],
             }
             conn.close()
-            return self._json({
+            out = {
                 "data_dir": str(DATA_DIR), "has_password": auth.has_password(DATA_DIR),
                 "unlocked": self._unlocked(), "today": today(),
                 "lan_url": f"http://{lan_ip()}:{PORT}", "stats": stats,
-            })
+            }
+            if not (self._is_local() or self._unlocked()):  # H2-②(15) 远程未解锁不漏统计/路径
+                out.pop("stats", None)
+                out.pop("data_dir", None)
+            return self._json(out)
         if path == "/api/members":
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
             conn = db.connect(DATA_DIR)
             rows = [dict(r) for r in conn.execute("SELECT * FROM persons ORDER BY id")]
             conn.close()
             return self._json({"items": rows})
         if path == "/api/policies/trash":  # 12 回收站（惰性清理超 30 天）
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
             conn = db.connect(DATA_DIR)
             cutoff = (datetime.now(TZ_BEIJING) - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
             for r in conn.execute("SELECT id FROM policies WHERE deleted_at IS NOT NULL AND deleted_at < ?",
@@ -224,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             return self._json({"items": items})
         if path == "/api/policies":
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
             conn = db.connect(DATA_DIR)
             rows = []
             for r in conn.execute("SELECT * FROM policies WHERE pending=0 AND deleted_at IS NULL ORDER BY end_date, id"):
@@ -236,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             return self._json({"items": rows})
         if path == "/api/pending":  # 待确认队列（F3）
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
+
             conn = db.connect(DATA_DIR)
             rows = [dict(r) for r in conn.execute(
                 "SELECT * FROM policies WHERE pending=1 ORDER BY created_at DESC")]
@@ -247,12 +275,18 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
             return self._json({"items": rows})
         if path == "/api/settings/ai":  # 09 多模型：渠道+任务槽，Key 永不回显
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
+
             cfg = extract_mod.migrate_config(auth.load_config(DATA_DIR))
             profs = [{"id": p.get("id"), "name": p.get("name"), "base_url": p.get("base_url"),
                       "models": p.get("models") or [], "has_key": bool(p.get("llm_key"))}
                      for p in cfg.get("llm_profiles", [])]
             return self._json({"profiles": profs, "tasks": cfg.get("llm_tasks", {})})
         if path == "/api/documents/unlinked":  # P1 无主凭证（识别失败/待挂接）
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
+
             conn = db.connect(DATA_DIR)
             rows = [dict(r) for r in conn.execute(
                 "SELECT id, file_path, doc_type, extract_status, uploaded_at FROM documents"
@@ -263,6 +297,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"items": rows})
         m = re.fullmatch(r"/api/documents/(\d+)", path)
         if m:
+            if not self._require_view():  # H2-②(15) 远程浏览需解锁
+                return
             conn = db.connect(DATA_DIR)
             doc_id = int(m.group(1))
             rel = archive.heal_doc(conn, DATA_DIR, doc_id)  # 11 断链自愈（规范名→前缀→哈希三级找回）
@@ -273,8 +309,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "不存在"}, 404)
             if not rel:
                 return self._json({"error": "凭证文件不存在（可能被移动或改名后无法识别）"}, 404)
-            return self._serve_file(DATA_DIR / rel)
+            target = (DATA_DIR / rel).resolve()  # H1(15) 穿越防护
+            if not str(target).startswith(str(DATA_DIR.resolve()) + os.sep):
+                return self._json({"error": "非法路径"}, 403)
+            return self._serve_file(target)
         if path == "/api/export":  # 下载到电脑：只走浏览器下载，不写 backups\
+            if not self._require_unlock():  # 15：整库下载属敏感操作，一律先解锁
+                return
             tmp = Path(tempfile.gettempdir()) / \
                 f"保单备份_{now_iso().replace('-', '').replace(' ', '_').replace(':', '')}.zip"
             out = export_mod.export_zip(DATA_DIR, out=tmp)
@@ -304,10 +345,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/unlock":
+            key = self.client_address[0]
+            locked = auth.rate_check(key)  # H3(15) 限速
+            if locked:
+                return self._json({"error": locked}, 429)
             pw = body.get("password") or ""
             if auth.verify_password(DATA_DIR, pw):
+                auth.rate_reset(key)
                 token = auth.create_session()
                 return self._json({"ok": True}, 200, token)
+            auth.rate_fail(key)
             return self._json({"error": "密码错误"}, 403)
 
         if path == "/api/lock":

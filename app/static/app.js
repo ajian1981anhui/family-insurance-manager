@@ -220,6 +220,18 @@ window.setStatFilter = (key) => { statFilter = (statFilter === key && key !== ''
 
 async function refresh() {
   state = await api('/api/state');
+  if (state.has_password && state.unlocked === false && !state.stats && !state.data_dir) {
+    // H2-②(15) 远程来访未解锁：数据不下发，给占位提示
+    const tip = '<p class="dim">🔒 远程访问：请先点右上角「解锁编辑」再查看保单</p>';
+    $('policyTable').innerHTML = tip;
+    $('statsBar').innerHTML = '';
+    $('personChips').innerHTML = '';
+    $('pendingList').innerHTML = tip;
+    $('unlinkedList').innerHTML = tip;
+    $('trashList').innerHTML = tip;
+    $('memberList').innerHTML = tip;
+    return;
+  }
   $('today').textContent = '今天 ' + state.today;
   $('lanUrl').textContent = state.lan_url;
   $('dataDir').textContent = state.data_dir;

@@ -14,6 +14,32 @@ _ITERATIONS = 100_000
 SESSION_TTL = 12 * 3600  # 会话 12 小时过期
 _sessions = {}  # token -> 创建时间戳
 
+# H3(15) 解锁限速：连续失败 5 次 → 锁 60 秒（防 LAN 爆破）
+_FAIL_LIMIT = 5
+_LOCK_SECONDS = 60
+_fails = {}  # key -> [连续失败次数, 锁定到期时间戳]
+
+
+def rate_check(key: str):
+    """返回 None=放行；str=锁定中的提示语。"""
+    rec = _fails.get(key)
+    if rec and rec[1] > time.time():
+        return f"尝试次数过多，请 {_LOCK_SECONDS} 秒后再试"
+    return None
+
+
+def rate_fail(key: str):
+    rec = _fails.get(key, [0, 0.0])
+    rec[0] += 1
+    if rec[0] >= _FAIL_LIMIT:
+        _fails[key] = [0, time.time() + _LOCK_SECONDS]
+    else:
+        _fails[key] = rec
+
+
+def rate_reset(key: str):
+    _fails.pop(key, None)
+
 
 def _config_path(data_dir: Path) -> Path:
     return Path(data_dir) / "config.json"

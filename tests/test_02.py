@@ -227,10 +227,22 @@ try:
     check("备份写数据目录", s == 200 and d.get("ok") and (TMP / "backups" / d.get("filename", "-")).exists(), str(d)[:80])
     bcount2 = len(list((TMP / "backups").glob("*.zip")))
     check("备份仅+1份", bcount2 == bcount + 1, f"{bcount}->{bcount2}")
+    # ===== 导出只含表格数据（2026-12-16 用户定）：不压 PDF =====
+    import zipfile as _zf
+    zp = sorted((TMP / "backups").glob("*.zip"))[-1]
+    names = _zf.ZipFile(zp).namelist()
+    check("导出含数据库与CSV", "baoxian.db" in names and any(n.startswith("csv/") for n in names), str(names)[:90])
+    check("导出不含PDF", not any(n.startswith("pdfs/") for n in names), str(names)[:90])
     r = urllib.request.Request(BASE + "/api/export")
+    r.add_header("Cookie", cookie)  # 15：整库下载需解锁
     with urllib.request.urlopen(r, timeout=30) as resp:
         resp.read()
         check("下载不落backups", len(list((TMP / "backups").glob("*.zip"))) == bcount2, "下载后backups数量变了")
+    # H3(15) 解锁限速：连续错 5 次 → 429
+    for _ in range(5):
+        req("/api/unlock", "POST", {"password": "错误密码xx"})
+    s2, d2, _ = req("/api/unlock", "POST", {"password": "错误密码xx"})
+    check("H3 解锁限速生效", s2 == 429, f"{s2} {d2}")
 
     # ===== 审查批次 B（2026-12-14）=====
     # F8 险种枚举
