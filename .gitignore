@@ -1,0 +1,32 @@
+# 数据与凭据（永不入库）
+家庭保单数据/
+*.db
+*.db-wal
+*.db-shm
+config.json
+.env
+*.key
+
+# 备份与导出
+backups/
+*.zip
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 打包产物
+build/
+dist/
+*.spec
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.idea/
+.vscode/

@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家庭保单管理系统</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<aside id="sidebar">
+  <div class="brand">家庭保单</div>
+  <nav class="side-nav">
+    <a href="#/home" data-view="home" class="nav-item active">🏠 主页</a>
+    <a href="#/add" data-view="add" class="nav-item">➕ 添加保单 <span id="pendingBadge" class="count hidden">0</span></a>
+    <a href="#/members" data-view="members" class="nav-item">👥 家庭成员</a>
+    <a href="#/overview" data-view="overview" class="nav-item">📊 全家总览</a>
+    <a href="#/expiry" data-view="expiry" class="nav-item">⏰ 到期提醒</a>
+    <a href="#/settings" data-view="settings" class="nav-item">⚙ 设置</a>
+  </nav>
+</aside>
+
+<main>
+  <header class="topbar">
+    <h1 id="viewTitle">保单主页</h1>
+    <div class="bar">
+      <span id="today"></span>
+      <span id="lockBadge" class="badge">浏览模式</span>
+      <button id="lockBtn" class="btn ghost hidden">锁定</button>
+      <button id="unlockBtn" class="btn">解锁编辑</button>
+    </div>
+  </header>
+
+  <section id="view-home" class="view">
+    <div id="statsBar" class="stats"></div>
+    <div class="row" style="margin-top:0">
+      <button class="btn" id="quickAddBtn">➕ 添加保单</button>
+    </div>
+    <div id="personChips" class="chips"></div>
+    <div id="tableTools">
+      <div class="tools-bar">
+        <label class="dim">分组
+          <select id="groupBySel" onchange="setGroup(this.value)" disabled>
+            <option value="none">不分组</option>
+            <option value="type">按险种</option>
+            <option value="insured">按被保人</option>
+            <option value="status">按状态</option>
+          </select>
+        </label>
+        <button class="btn ghost" id="manualModeBtn" onclick="toggleManual()">🔧 手动排序：关</button>
+        <button class="btn ghost mini danger" id="batchTrashBtn" onclick="batchTrash()" disabled>🗑 删除选中</button>
+      </div>
+      <div class="dim tools-hint" id="sortHint"></div>
+    </div>
+    <div id="policyTable" class="table-wrap"><p class="dim">加载中…</p></div>
+  </section>
+
+  <section id="view-add" class="view hidden">
+    <h2>添加保单<span class="dim">（录入中心：加 → 核 → 确认，一条龙）</span></h2>
+    <div class="card">
+      <h3>录入方式</h3>
+      <div class="chips" style="margin-bottom:10px">
+        <span class="chip on" id="tabManual" class="chip" onclick="showInputTab('manual')">✍️ 手动录入</span>
+        <span class="chip" id="tabPdf" onclick="showInputTab('pdf')">📄 上传 PDF</span>
+        <span class="chip" id="tabEmail" onclick="showInputTab('email')">📧 邮件导入</span>
+      </div>
+      <div id="inManual"><button class="btn" id="addPolicyBtn">✍️ 手动录入保单</button>
+        <p class="dim">通道①：把 PDF/邮件丢进 WorkBuddy 对话，AI 识别后自动进下面的待确认队列（免配置免费）。</p></div>
+      <div id="inPdf" class="hidden"><label class="btn" for="pdfInput">📄 上传 PDF（AI 自动填表）</label>
+        <input type="file" id="pdfInput" accept=".pdf" hidden></div>
+      <div id="inEmail" class="hidden">
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+          <label class="dim">时间范围
+            <select id="mailDays">
+              <option value="30">最近 30 天</option>
+              <option value="90">最近 90 天</option>
+              <option value="365">最近 1 年</option>
+              <option value="0">全部</option>
+            </select>
+          </label>
+          <button class="btn" id="mailFetchBtn" onclick="fetchMail()">🔍 扫描邮件</button>
+          <button class="btn" id="mailImportSelBtn" onclick="downloadSelected()" disabled>⬇️ 下载并解析选中（0）</button>
+          <button class="btn ghost mini" onclick="mailCheckAll()">全选</button>
+          <button class="btn ghost mini" onclick="mailCheckNone()">全不选</button>
+          <button class="btn ghost mini" onclick="clearMailList()">清空</button>
+        </div>
+        <p class="dim" id="mailScanHint" style="margin:8px 0 0">两步收件：①扫描只看<b>邮件名称</b>（不下载正文）→ ②勾选需要的，再点「下载并解析」。没勾选的邮件不会下载。</p>
+        <div id="mailFetchList" class="mail-list" style="margin-top:10px"></div>
+      </div>
+    </div>
+    <h2>待确认队列<span class="dim">（AI/通道①填好的，核对后确认入库）</span></h2>
+    <div id="pendingList" class="list"><p class="dim">暂无待确认记录。</p></div>
+    <div class="card">
+      <h3>未挂接凭证<span class="dim">（识别失败/没配视觉模型的 PDF——可重试识别、挂到保单或删除）</span></h3>
+      <div id="unlinkedList" class="list"><p class="dim">暂无。</p></div>
+    </div>
+  </section>
+
+  <section id="view-members" class="view hidden">
+    <h2>家庭成员</h2>
+    <div class="row"><button class="btn" id="addMemberBtn">+ 添加成员</button></div>
+    <div id="memberList"><p class="dim">暂无成员。</p></div>
+  </section>
+
+  <section id="view-overview" class="view hidden">
+    <h2>全家保障总览<span class="dim">（事实展示：谁有什么保障，点格子/名字/列头看明细）</span></h2>
+    <div id="ovSummary" class="stats"></div>
+    <div class="table-wrap ov-matrix-wrap"><div id="ovMatrix"><p class="dim">加载中…</p></div></div>
+    <div id="ovInsurers" class="chips"></div>
+    <div id="ovListPanel" class="card hidden">
+      <h3 id="ovListTitle"></h3>
+      <div id="ovList"></div>
+    </div>
+  </section>
+
+  <section id="view-expiry" class="view hidden">
+    <h2>到期提醒<span class="dim">（打开才看到，不打扰）</span></h2>
+    <div class="row" style="margin-top:0">
+      <button class="btn ghost mini" onclick="confirmExpired()">✓ 批量确认已到期（入历史）</button>
+      <span class="dim">到期日当天仍算生效，次日起视为已满期</span>
+    </div>
+    <div class="ex-buckets">
+      <div class="card"><h3>🔴 7 天内到期</h3><div id="expSoon7" class="list"></div></div>
+      <div class="card"><h3>🟡 30 天内到期（含 7 天档）</h3><div id="expSoon30" class="list"></div></div>
+    </div>
+    <div class="card">
+      <h3>📋 待续保清单<span class="dim">（短险 ≤30 天——年年要换的都在这）</span></h3>
+      <div id="expRenewal" class="list"></div>
+    </div>
+    <div class="card">
+      <details class="ov-hist"><summary class="dim">远期（30 天以后到期，点开查看）</summary><div id="expFar" class="list"></div></details>
+    </div>
+    <div class="card">
+      <h3>历史保单<span class="dim">（被替换/已满期/已退保——永久保留，链式可回溯）</span></h3>
+      <div id="expHistory" class="list"></div>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view hidden">
+    <h2>设置</h2>
+    <div class="card">
+      <h3>回收站<span class="dim">（删除的保单保留 30 天，可恢复或彻底删除）</span></h3>
+      <div id="trashList" class="list"><p class="dim">暂无。</p></div>
+    </div>
+    <div class="card">
+      <h3>AI 识别配置</h3>
+      <p class="dim" id="aiCurrent">当前使用：读取中…</p>
+      <div class="row"><button class="btn ghost" id="aiCfgBtn">打开 AI 配置</button></div>
+    </div>
+    <div class="card">
+      <h3>邮件收件配置<span class="dim">（授权码在邮箱设置里生成）</span></h3>
+      <div class="row">
+        <input id="mailCfgEmail" placeholder="邮箱地址，如 someone@qq.com" style="flex:2"
+               oninput="applyMailHostAuto()" autocomplete="off">
+        <input id="mailCfgHost" placeholder="IMAP 服务器（自动识别）" style="flex:1">
+      </div>
+      <p class="dim" id="mailCfgHostHint">填邮箱后自动识别服务器地址；识别不了时可手填。</p>
+      <div class="row" style="margin-top:8px">
+        <input id="mailCfgAuth" type="password" placeholder="授权码（留空=保持不变）" style="flex:2" autocomplete="new-password">
+        <button class="btn" onclick="saveMailCfg()">保存</button>
+        <button class="btn ghost danger" onclick="clearMailAuth()">清除授权码</button>
+      </div>
+      <p class="dim" id="mailCfgStatus">授权码状态：未配置</p>
+    </div>
+    <div class="card">
+      <h3>备份</h3>
+      <div class="row">
+        <button class="btn" id="backupBtn">💾 备份到数据目录</button>
+        <button class="btn ghost" id="exportBtn">⬇️ 下载到电脑</button>
+      </div>
+      <p class="dim">「备份到数据目录」写入 backups\ 文件夹；「下载到电脑」走浏览器下载、不写 backups\。重要备份请另拷到别的盘/网盘。数据目录：<span id="dataDir" class="mono"></span></p>
+    </div>
+    <div class="card">
+      <h3>密码</h3>
+      <div class="row">
+        <button class="btn ghost" id="changePwBtn">修改密码</button>
+        <button class="btn ghost" id="clearPwBtn">清空密码</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>手机访问</h3>
+      <p>手机连家里同一 WiFi，浏览器打开：</p>
+      <p class="mono big" id="lanUrl">…</p>
+    </div>
+  </section>
+</main>
+
+<nav id="bottomTabs">
+  <a href="#/home" data-view="home" class="tab-item active">🏠<span>主页</span></a>
+  <a href="#/add" data-view="add" class="tab-item">➕<span>添加</span></a>
+  <a href="#/members" data-view="members" class="tab-item">👥<span>成员</span></a>
+  <a href="#/settings" data-view="settings" class="tab-item">⚙<span>更多</span></a>
+</nav>
+
+<div id="modal" class="modal hidden">
+  <div class="modal-box">
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody"></div>
+    <div class="row right">
+      <button class="btn ghost" id="modalCancel">取消</button>
+      <button class="btn" id="modalOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
