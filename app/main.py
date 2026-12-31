@@ -47,15 +47,24 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 log = logging.getLogger("baoxian")
 
 
+def _expand_dir(s: str) -> Path:
+    """展开 %USERPROFILE% 等环境变量 + ~。Path.expanduser 不认 %VAR%，必须先 expandvars。"""
+    return Path(os.path.expandvars((s or "").strip())).expanduser()
+
+
 def resolve_data_dir() -> Path:
     env = os.environ.get("BXS_DATA_DIR")
     if env:
-        return Path(env).expanduser()
+        return _expand_dir(env)
     ptr = PROJECT_DIR / "数据目录.txt"
     if ptr.exists():
         line = ptr.read_text(encoding="utf-8").strip()
         if line:
-            return Path(line).expanduser()
+            p = _expand_dir(line)
+            # 若解析后仍是相对路径，落到文档目录，避免在项目里生成数据
+            if not p.is_absolute():
+                return Path.home() / "Documents" / "家庭保单数据"
+            return p
     return Path.home() / "Documents" / "家庭保单数据"
 
 

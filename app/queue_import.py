@@ -17,13 +17,17 @@ from util import archive_name, now_iso  # noqa: E402
 
 
 def _resolve_data_dir() -> Path:
+    def _exp(s: str) -> Path:
+        return Path(os.path.expandvars((s or "").strip())).expanduser()
     if os.environ.get("BXS_DATA_DIR"):
-        return Path(os.environ["BXS_DATA_DIR"]).expanduser()
+        return _exp(os.environ["BXS_DATA_DIR"])
     ptr = APP_DIR.parent / "数据目录.txt"
     if ptr.exists():
         line = ptr.read_text(encoding="utf-8").strip()
         if line:
-            return Path(line).expanduser()
+            p = _exp(line)
+            if p.is_absolute():
+                return p
     return Path.home() / "Documents" / "家庭保单数据"
 
 

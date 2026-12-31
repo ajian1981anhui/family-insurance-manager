@@ -238,6 +238,7 @@ window.setStatFilter = (key) => {
 
 async function refresh() {
   state = await api('/api/state');
+  if (!state.has_password) state.unlocked = true;  // 未设密码=未上锁，否则设置页全灰无处设密码
   if (state.has_password && state.unlocked === false) {
     // H2-②(15) 远程来访未解锁：数据不下发，给占位提示
     const tip = '<p class="dim">🔒 远程访问：请先点右上角「解锁编辑」再查看保单</p>';
@@ -581,6 +582,7 @@ $('quickAddBtn').onclick = () => { location.hash = '#/add'; };
 
 $('changePwBtn').onclick = () => {
   if (!state.unlocked) return needUnlock();
+  if (!state.has_password) return needUnlock();  // 未设密码 → 引导首次设置，不是「改密」
   openModal('修改密码',
     '<div class="field"><label>原密码</label><input type="password" id="oldPw"></div>' +
     '<div class="field"><label>新密码</label><input type="password" id="newPw"></div>',
