@@ -194,6 +194,28 @@ try:
     check("空目录跳过自动备份", r.get("auto_backup") == "", str(r.get("auto_backup")))
     check("空目录恢复计数", r.get("restored_policies") == 2 and r.get("restored_pdfs") == 2, str(r)[:120])
 
+    # ===== 10. 数据目录健康自检（2026-12-31 真实事故回归：库空+有凭证=必须警告）=====
+    import sqlite3 as _sq
+    from util import data_health_warning
+    wdir = TMP / "health_check"
+    (wdir / "pdfs").mkdir(parents=True)
+    (wdir / "pdfs" / "x.pdf").write_bytes(b"%PDF")
+    c = _sq.connect(wdir / "baoxian.db")
+    c.execute("CREATE TABLE policies(id INTEGER)")
+    c.execute("CREATE TABLE documents(id INTEGER)")
+    c.commit(); c.close()
+    warn = data_health_warning(wdir)
+    check("库空+有凭证=警告", bool(warn) and "凭证" in warn, warn[:50])
+    c = _sq.connect(wdir / "baoxian.db")
+    c.execute("INSERT INTO policies VALUES(1)")
+    c.commit(); c.close()
+    check("有保单=不警告", data_health_warning(wdir) == "")
+    wdir2 = TMP / "health_check2"
+    wdir2.mkdir()
+    check("无凭证=不警告", data_health_warning(wdir2) == "")
+    s, d, _ = req("/api/state", cookie=_GLOBAL_COOKIE)
+    check("state含health_warning字段", "health_warning" in d, str(sorted(d.keys()))[:120])
+
 finally:
     proc.terminate()
     try:

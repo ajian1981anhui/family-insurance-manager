@@ -238,6 +238,11 @@ window.setStatFilter = (key) => {
 
 async function refresh() {
   state = await api('/api/state');
+  // 数据目录健康自检黄条（2026-12-31）：库空但有凭证=目录可能被合并/覆盖过
+  const hw = state.health_warning || '';
+  $('healthWarn').innerHTML = hw
+    ? `<div style="background:#fff7e0;border:1px solid #e6a23c;color:#8a5a00;padding:12px 14px;border-radius:10px;margin:0 0 12px">${hw}</div>`
+    : '';
   if (!state.has_password) state.unlocked = true;  // 未设密码=未上锁，否则设置页全灰无处设密码
   if (state.has_password && state.unlocked === false) {
     // H2-②(15) 远程来访未解锁：数据不下发，给占位提示

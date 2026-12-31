@@ -35,7 +35,7 @@ import email_import as email_mod  # noqa: E402  # 05 邮件导保单
 import validate  # noqa: E402
 from datetime import datetime, timedelta  # noqa: E402
 
-from util import TZ_BEIJING, archive_name, days_to_expiry, is_expired, now_iso, today  # noqa: E402
+from util import TZ_BEIJING, archive_name, data_health_warning, days_to_expiry, is_expired, now_iso, today  # noqa: E402
 
 PROJECT_DIR = APP_DIR.parent
 PORT = int(os.environ.get("BXS_PORT", "8520"))
@@ -255,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
                 "data_dir": str(DATA_DIR), "has_password": auth.has_password(DATA_DIR),
                 "unlocked": self._unlocked(), "today": today(),
                 "lan_url": f"http://{lan_ip()}:{PORT}", "stats": stats,
+                "health_warning": data_health_warning(DATA_DIR),
             }
             if auth.has_password(DATA_DIR) and not self._unlocked():  # 有密码且未解锁=不漏任何数据
                 out.pop("stats", None)
@@ -1184,9 +1185,31 @@ def main():
     db.init(DATA_DIR)
     if not (PROJECT_DIR / "数据目录.txt").exists():
         (PROJECT_DIR / "数据目录.txt").write_text(str(DATA_DIR), encoding="utf-8")
-    httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     url = f"http://localhost:{PORT}"
+    try:
+        httpd = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    except OSError:
+        # 端口被占：多半是上一个实例还在跑（EXE 双开常见）——打开已有实例，别静默闪退
+        import urllib.request as _ur
+        try:
+            _ur.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=1).read()
+            print(f"[保单系统] 系统已在运行（端口 {PORT}），已为你打开浏览器。")
+            if os.environ.get("BXS_NO_OPEN") != "1":
+                webbrowser.open(url)
+            return
+        except Exception:
+            pass
+        print(f"[保单系统] 启动失败：端口 {PORT} 被其他程序占用。")
+        print("[保单系统] 请先关闭已打开的保单系统黑窗口，或重启电脑后重试。")
+        try:
+            input("按回车退出…")
+        except EOFError:
+            pass
+        return
     print(f"[保单系统] 数据目录: {DATA_DIR}")
+    w = data_health_warning(DATA_DIR)
+    if w:
+        print(f"[保单系统] {w}")
     print(f"[保单系统] 本机打开: {url}")
     print(f"[保单系统] 手机访问: http://{lan_ip()}:{PORT}  (同一 WiFi)")
     if os.environ.get("BXS_NO_OPEN") != "1":
