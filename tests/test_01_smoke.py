@@ -56,6 +56,12 @@ try:
     cookie = "bx_sess=" + ck.split("bx_sess=")[1].split(";")[0]
     check("setup", s == 200)
 
+    # 回归：%USERPROFILE% 必须展开（否则数据目录变成项目内假文件夹）
+    import os as _os
+    from pathlib import Path as _P
+    _p = _P(_os.path.expandvars(r"%USERPROFILE%\Documents\x")).expanduser()
+    check("%USERPROFILE%展开", _p.is_absolute() and "%" not in str(_p), str(_p))
+
     # 密码解锁三态
     check("未解锁编辑被拒", req("/api/members", "POST", {"name": "x"})[0] == 403)
     check("错密码被拒", req("/api/unlock", "POST", {"password": "错"})[0] == 403)
