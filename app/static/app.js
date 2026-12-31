@@ -173,7 +173,7 @@ function renderHome() {
   const gSel = $('groupBySel');
   if (gSel) gSel.disabled = !state.unlocked;
   // 锁定态下设置页输入框/按钮全部禁用（2026-12-21 用户定：真锁）
-  for (const id of ['mailCfgEmail', 'mailCfgHost', 'mailCfgAuth', 'backupBtn', 'exportBtn', 'aiCfgBtn', 'changePwBtn', 'clearPwBtn']) {
+  for (const id of ['mailCfgEmail', 'mailCfgHost', 'mailCfgAuth', 'backupBtn', 'exportBtn', 'backupFullBtn', 'aiCfgBtn', 'changePwBtn', 'clearPwBtn']) {
     const el = $(id);
     if (el) el.disabled = !state.unlocked;
   }
@@ -856,12 +856,100 @@ function renderExpiry(d) {
 // ===== 05 邮件导入（QQ 收件 → 预览确认 → 待确认队列）=====
 window.showInputTab = (which) => {
   if (!state.unlocked) return needUnlock();
-  for (const [id, key] of [['tabManual','manual'],['tabPdf','pdf'],['tabEmail','email']]) {
+  for (const [id, key] of [['tabManual','manual'],['tabPdf','pdf'],['tabEmail','email'],['tabImport','import']]) {
     $(id).className = 'chip' + (key === which ? ' on' : '');
   }
   $('inManual').classList.toggle('hidden', which !== 'manual');
   $('inPdf').classList.toggle('hidden', which !== 'pdf');
   $('inEmail').classList.toggle('hidden', which !== 'email');
+  $('inImport').classList.toggle('hidden', which !== 'import');
+};
+
+// ===== 完整包备份 + 换机导入（2026-12-31）=====
+window.backupFull = async () => {
+  if (!state.unlocked) return needUnlock();
+  const withConfig = $('fullWithConfig') ? $('fullWithConfig').checked : false;
+  if (withConfig && !confirm('完整包将包含密码/授权码/AI Key，拿到文件的人可打开你的系统。继续？')) return;
+  try {
+    const r = await api('/api/export/full', { method: 'POST', body: JSON.stringify({ with_config: withConfig }) });
+    alert('已备份到数据目录 backups\\：' + r.filename + '（' + (Math.round(r.size / 1024 / 1024 * 10) / 10) + 'MB）');
+  } catch (e) { alert('备份失败：' + e.message); }
+};
+
+window.downloadFull = () => {
+  if (!state.unlocked) return needUnlock();
+  const withConfig = $('fullWithConfig') ? $('fullWithConfig').checked : false;
+  if (withConfig && !confirm('下载的完整包将包含密码/授权码/AI Key，请妥善保管。继续？')) return;
+  window.location.href = '/api/export/full/download' + (withConfig ? '?with_config=1' : '');
+};
+
+window._importPreviews = {};
+
+window.pickImportZip = async (prefix, file) => {
+  if (!state.unlocked) return needUnlock();
+  if (!file) return;
+  const box = $(prefix + 'Preview');
+  box.innerHTML = '<p class="dim">正在上传并预检备份包…</p>';
+  try {
+    const res = await fetch('/api/import/preview', { method: 'POST', body: file });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || ('预检失败 ' + res.status));
+    window._importPreviews[prefix] = r;
+    renderImportPreview(prefix, r);
+  } catch (e) {
+    box.innerHTML = '<p class="dim">❌ 预检失败：' + esc(e.message) + '</p>';
+  }
+};
+
+function renderImportPreview(prefix, r) {
+  const box = $(prefix + 'Preview');
+  if (!r.ok) {
+    box.innerHTML = '<p class="dim">❌ ' + esc(r.error || '无法识别的备份包') + '</p>';
+    return;
+  }
+  const c = r.counts || {};
+  const typeLabel = r.type === 'full' ? '📦 完整迁移包（记录+凭证）' : '📄 表格备份包（不含凭证 PDF）';
+  box.innerHTML = `
+    <div class="mail-row" style="cursor:default">
+      <div class="mail-main">
+        <div class="mail-subject">${typeLabel}</div>
+        <div class="mail-meta">保单 <b>${Number(c.policies) || 0}</b> 张 · 成员 <b>${Number(c.persons) || 0}</b> 人 · 凭证 <b>${Number(c.pdfs) || 0}</b> 个${c.emails ? ' · 邮件存档 ' + Number(c.emails) : ''}${r.exported_at ? ' · 导出于 ' + esc(String(r.exported_at).slice(0, 16).replace('T', ' ')) : ''}</div>
+        ${r.has_config ? '<div class="mail-meta">⚠️ 包内含设置（密码/授权码/AI Key）</div>' : ''}
+        ${r.type !== 'full' ? '<div class="mail-meta">⚠️ 此包不含凭证 PDF，恢复后凭证需另行拷贝（换机请用完整包）</div>' : ''}
+      </div>
+    </div>
+    ${r.has_config ? `<label class="dim" style="display:block;margin:8px 0"><input type="checkbox" id="${prefix}WithConfig"> 同时恢复设置（覆盖本机密码/授权码/AI Key，恢复后需重新登录）</label>` : ''}
+    <div class="row" style="margin-top:8px">
+      <button class="btn danger" id="${prefix}RestoreBtn" onclick="confirmImportRestore('${prefix}')">⚠️ 恢复到本机（覆盖当前数据）</button>
+    </div>
+    <p class="dim">覆盖前会自动把本机当前数据备份到 backups\\，可随时找回。</p>`;
+}
+
+window.confirmImportRestore = async (prefix) => {
+  if (!state.unlocked) return needUnlock();
+  const r = window._importPreviews[prefix];
+  if (!r || !r.ok) return;
+  const withConfig = $('#' + prefix + 'WithConfig') ? $('#' + prefix + 'WithConfig').checked : false;
+  const c = r.counts || {};
+  if (!confirm('确定恢复？将覆盖本机当前全部保单数据（保单 ' + (Number(c.policies) || 0) + ' 张将替换现有记录）。覆盖前自动备份。')) return;
+  const btn = $(prefix + 'RestoreBtn');
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ 恢复中…'; }
+  try {
+    const res = await fetch('/api/import/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ with_config: withConfig })
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || !d.ok) throw new Error(d.error || ('恢复失败 ' + res.status));
+    alert('恢复完成：' + d.restored_policies + ' 张保单 / ' + d.restored_persons + ' 个成员 / ' + d.restored_pdfs + ' 个凭证' +
+      (d.config_restored ? '\n设置已恢复，请用旧密码重新登录' : '') +
+      '\n（覆盖前自动备份：' + d.auto_backup + '）');
+    location.reload();
+  } catch (e) {
+    alert('恢复失败：' + e.message);
+    if (btn) { btn.disabled = false; btn.innerHTML = '⚠️ 恢复到本机（覆盖当前数据）'; }
+  }
 };
 
 // ===== 05 邮件导入：两阶段（扫标题 → 勾选 → 下载正文再解析）=====

@@ -83,6 +83,11 @@ def clear_password(data_dir: Path):
     _sessions.clear()
 
 
+def revoke_all_sessions():
+    """吊销全部会话（换机恢复覆盖 config 后调用：密码可能已变，必须重新登录）。"""
+    _sessions.clear()
+
+
 def verify_password(data_dir: Path, password: str) -> bool:
     cfg = load_config(data_dir)
     salt = cfg.get("password_salt", "")

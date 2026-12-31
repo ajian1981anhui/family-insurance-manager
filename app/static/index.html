@@ -63,6 +63,7 @@
         <span class="chip on" id="tabManual" class="chip" onclick="showInputTab('manual')">✍️ 手动录入</span>
         <span class="chip" id="tabPdf" onclick="showInputTab('pdf')">📄 上传 PDF</span>
         <span class="chip" id="tabEmail" onclick="showInputTab('email')">📧 邮件导入</span>
+        <span class="chip" id="tabImport" onclick="showInputTab('import')">🚚 换机导入</span>
       </div>
       <div id="inManual"><button class="btn" id="addPolicyBtn">✍️ 手动录入保单</button>
         <p class="dim">通道①：把 PDF/邮件丢进 WorkBuddy 对话，AI 识别后自动进下面的待确认队列（免配置免费）。</p></div>
@@ -86,6 +87,14 @@
         </div>
         <p class="dim" id="mailScanHint" style="margin:8px 0 0">两步收件：①扫描只看<b>邮件名称</b>（不下载正文）→ ②勾选需要的，再点「下载并解析」。没勾选的邮件不会下载。</p>
         <div id="mailFetchList" class="mail-list" style="margin-top:10px"></div>
+      </div>
+      <div id="inImport" class="hidden">
+        <p class="dim" style="margin-top:0">换电脑时用：选旧电脑导出的<b>完整包 zip</b>（含全部保单记录+凭证 PDF），预检确认后一键恢复到本机。</p>
+        <div class="row">
+          <label class="btn" for="impAddFile">📦 选择备份包（.zip）</label>
+          <input type="file" id="impAddFile" accept=".zip" hidden onchange="pickImportZip('impAdd', this.files[0])">
+        </div>
+        <div id="impAddPreview" class="mail-list" style="margin-top:10px"></div>
       </div>
     </div>
     <h2>待确认队列<span class="dim">（AI/通道①填好的，核对后确认入库）</span></h2>
@@ -169,6 +178,21 @@
         <button class="btn ghost" id="exportBtn">⬇️ 下载到电脑</button>
       </div>
       <p class="dim">「备份到数据目录」写入 backups\ 文件夹；「下载到电脑」走浏览器下载、不写 backups\。重要备份请另拷到别的盘/网盘。数据目录：<span id="dataDir" class="mono"></span></p>
+    </div>
+    <div class="card">
+      <h3>完整包备份与换机导入<span class="dim">（换电脑整体搬家：记录+全部凭证 PDF）</span></h3>
+      <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center">
+        <button class="btn" id="backupFullBtn" onclick="backupFull()">📦 备份完整包到数据目录</button>
+        <button class="btn ghost" onclick="downloadFull()">⬇️ 下载完整包到电脑</button>
+        <label class="dim"><input type="checkbox" id="fullWithConfig"> 连同设置（密码/授权码/AI Key）</label>
+      </div>
+      <p class="dim">「完整包」= 全部保单记录 + 凭证 PDF + 邮件存档（上面的「备份」只含表格数据，两者并存）。换电脑：旧电脑下载完整包 → 拷到新电脑 → 在下面或「添加保单 → 换机导入」里恢复。</p>
+      <hr style="border:none;border-top:1px dashed #ddd;margin:12px 0">
+      <div class="row">
+        <label class="btn" for="impSetFile">🚚 换机导入：选择备份包（.zip）</label>
+        <input type="file" id="impSetFile" accept=".zip" hidden onchange="pickImportZip('impSet', this.files[0])">
+      </div>
+      <div id="impSetPreview" class="mail-list" style="margin-top:10px"></div>
     </div>
     <div class="card">
       <h3>密码</h3>

@@ -41,6 +41,7 @@ PROJECT_DIR = APP_DIR.parent
 PORT = int(os.environ.get("BXS_PORT", "8520"))
 COOKIE_NAME = "bx_sess"
 MAX_BODY = 100 * 1024 * 1024      # 请求体上限 100MB
+IMPORT_MAX = 512 * 1024 * 1024    # 换机导入 zip 上限 512MB（完整包含全部凭证 PDF）
 PDF_WARN_SIZE = 20 * 1024 * 1024  # 超 20MB 提示（云端部署需压缩）
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -135,6 +136,15 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return {}
+
+    def _read_raw(self, limit: int) -> bytes:
+        """原始字节上传（换机导入的 zip）。limit 单独放宽，不走 JSON 通道。"""
+        n = int(self.headers.get("Content-Length", "0") or 0)
+        if n <= 0:
+            return b""
+        if n > limit:
+            raise ValueError(f"文件过大（上限 {limit // 1024 // 1024}MB）")
+        return self.rfile.read(n)
 
     def _token(self) -> str:
         raw = self.headers.get("Cookie", "")
@@ -401,11 +411,45 @@ class Handler(BaseHTTPRequestHandler):
                     out.unlink()
                 except OSError:
                     pass
+        if path == "/api/export/full/download":  # 完整迁移包下载（换机搬家用）
+            if not self._require_unlock():
+                return
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            with_config = q.get("with_config", ["0"])[0] == "1"
+            stamp = now_iso().replace("-", "").replace(" ", "_").replace(":", "")
+            tmp = Path(tempfile.gettempdir()) / f"保单完整包_{stamp}.zip"
+            out = export_mod.export_full_zip(DATA_DIR, out=tmp, include_config=with_config)
+            try:
+                return self._serve_file(out, "application/zip", download_name=out.name)
+            finally:
+                try:
+                    out.unlink()
+                except OSError:
+                    pass
         self._json({"error": "未找到"}, 404)
 
     # ---------- POST ----------
     def _do_post(self):
         path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/import/preview":  # 换机导入·原始 zip 上传（不走 JSON 通道）
+            if not self._require_unlock():
+                return
+            try:
+                raw = self._read_raw(IMPORT_MAX)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 413)
+            if not raw:
+                return self._json({"error": "请先选择备份 zip 文件"}, 400)
+            tmp_dir = DATA_DIR / ".import_tmp"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            pend = tmp_dir / "pending.zip"
+            pend.write_bytes(raw)
+            info = export_mod.preview_zip(pend)
+            if not info.get("ok"):
+                pend.unlink(missing_ok=True)  # 坏包不留
+            return self._json(info)
+
         body = self._read_body()
 
         if path == "/api/setup":  # 首次设置密码
@@ -925,6 +969,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             out = export_mod.export_zip(DATA_DIR)
             return self._json({"ok": True, "path": str(out), "filename": out.name})
+
+        if path == "/api/export/full":  # 完整迁移包备份到数据目录 backups\
+            if not self._require_unlock():
+                return
+            out = export_mod.export_full_zip(DATA_DIR, include_config=bool(body.get("with_config")))
+            return self._json({"ok": True, "path": str(out), "filename": out.name,
+                               "size": out.stat().st_size})
+
+        if path == "/api/import/restore":  # 换机导入·覆盖恢复（破坏性：先自动备份）
+            if not self._require_unlock():
+                return
+            pend = DATA_DIR / ".import_tmp" / "pending.zip"
+            if not pend.exists():
+                return self._json({"error": "请先上传备份包完成预检"}, 400)
+            r = export_mod.restore_zip(pend, DATA_DIR, with_config=bool(body.get("with_config")))
+            if r.get("ok"):
+                pend.unlink(missing_ok=True)  # 恢复成功后清掉暂存包
+                if r.get("config_restored"):
+                    auth.revoke_all_sessions()  # 密码/密钥已换，旧会话全部作废
+            return self._json(r, 200 if r.get("ok") else 400)
 
         if path == "/api/settings/ai":  # 09 保存渠道+任务槽；Key 留空=保持不变（F3）
             if not self._require_unlock():
